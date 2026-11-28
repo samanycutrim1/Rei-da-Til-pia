@@ -37,7 +37,7 @@ try:
 except ImportError:
     pass
 
-VERSAO = "3.3"
+VERSAO = "3.4"
 PORTA = int(os.environ.get("REI_PORTA", "8080"))
 if getattr(sys, "frozen", False):  # executável gerado pelo PyInstaller
     BASE = os.path.dirname(sys.executable)
@@ -99,6 +99,8 @@ CONFIG_PADRAO = {
     "ia_tolerancia": "10",
     "ia_confianca_min": "0.6",
     "ia_cotacao": "5.50",
+    # página do GitHub que leva os celulares até este computador
+    "site_url": "https://samanycutrim1.github.io/Rei-da-Til-pia/",
     # impressora de comandas
     "imp_nome": "",
     "imp_modo": "direto",
@@ -675,6 +677,8 @@ atexit.register(TUNEL.parar)
 
 # ------------------------------------------------------------------ rotas ---
 ROTAS = []
+REVISAO = [secrets.token_hex(4), 0]  # muda a cada alteração: as telas abertas percebem e se atualizam
+SEM_REVISAO = {"api_login", "api_logout", "api_imprimir", "api_impressora_teste", "api_app_mostrar"}
 
 
 def rota(metodo, caminho, perfil=None, upload=False, trava=True):
@@ -1160,6 +1164,9 @@ def api_conta_fechar(ctx, id):
     exigir(not ctx.con.execute(
         "SELECT 1 FROM erros_pedido e JOIN vendas v ON v.id=e.venda_id WHERE v.conta_id=? AND e.status='pendente'", (id,)
     ).fetchone(), "Há um pedido errado desta mesa aguardando sua confirmação. Resolva antes de fechar.")
+    if "total_conferido" in ctx.body:
+        atual = ctx.con.execute("SELECT COALESCE(SUM(total),0) FROM vendas WHERE conta_id=? AND status='ok'", (id,)).fetchone()[0]
+        exigir(ctx.body["total_conferido"] == atual, "A conta mudou enquanto você fechava. Confira o novo total e confirme de novo.")
     ts = agora()
     ctx.con.execute("UPDATE vendas SET pagamento=? WHERE conta_id=? AND status='ok' AND pagamento=?",
                     (pagamento, id, PAGAMENTO_ABERTO))
@@ -2000,7 +2007,8 @@ def api_pedidos_resumo(ctx):
     ).fetchone()
     pend = ctx.con.execute("SELECT COUNT(*) FROM erros_pedido WHERE status='pendente'").fetchone()[0]
     return {"novos": r["novos"] or 0, "andamento": r["andamento"] or 0, "ultimo": r["ultimo"] or 0,
-            "erros_pendentes": pend, "loja_aberta": cfg(ctx.con, "loja_aberta") == "1"}
+            "erros_pendentes": pend, "loja_aberta": cfg(ctx.con, "loja_aberta") == "1",
+            "rev": f"{REVISAO[0]}-{REVISAO[1]}"}
 
 
 @rota("POST", "/api/pedidos/{id}/status", "logado")
@@ -3197,6 +3205,8 @@ class Handler(BaseHTTPRequestHandler):
                 erro = (500, {"erro": "Erro interno no servidor. Tente novamente."})
             else:
                 erro = None
+                if self.command != "GET" and fn.__name__ not in SEM_REVISAO:
+                    REVISAO[1] += 1
             finally:
                 try:
                     ctx.con.close()

@@ -30,11 +30,17 @@
     el.textContent = texto;
   }
 
-  function faixaCardapio() {
-    if (!/cardapio(\.html)?$/.test(location.pathname)) return;
+  function faixaDemonstracao() {
     const f = document.createElement("div");
     f.style.cssText = "background:#ffe8a3;color:#3b2112;font:600 13px/1.4 system-ui,sans-serif;text-align:center;padding:10px 14px";
-    f.textContent = "Versão no navegador: pedidos feitos nesta página ficam somente neste aparelho e NÃO chegam ao caixa de outro computador ou celular.";
+    f.textContent = "DEMONSTRAÇÃO: o que é feito aqui fica somente neste aparelho e NÃO chega ao caixa. ";
+    if (!/cardapio/.test(location.pathname)) {
+      const a = document.createElement("a");
+      a.href = "index.html?trocar=1";
+      a.textContent = "Conectar ao caixa";
+      a.style.color = "#8f1d14";
+      f.appendChild(a);
+    }
     document.body.prepend(f);
   }
 
@@ -197,5 +203,5 @@
     </div></div>`;
 
   window.REI_WEB = { base: BASE, XHR, baixar, restaurar, htmlSistema };
-  document.addEventListener("DOMContentLoaded", faixaCardapio);
+  document.addEventListener("DOMContentLoaded", faixaDemonstracao);
 })();

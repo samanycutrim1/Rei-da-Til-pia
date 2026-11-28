@@ -148,6 +148,7 @@ function ir(id) {
 
 function render() {
   clearInterval(S.timer);
+  S.revVista = S.rev; // a tela que vai ser desenhada já vem com os dados atuais
   const app = $("#app");
   if (!S.usuario) return renderLogin(app);
   if (S.usuario.trocar_senha) return renderTrocaObrigatoria(app);
@@ -202,6 +203,7 @@ function menuMais() {
 
 // ----------------------------------------------------------------- modal --
 function abrirModal(titulo, corpo, rodape, largo = false) {
+  S.modal = null; // só as janelas de mesa se atualizam sozinhas (marcadas por quem as abre)
   $("#modal-raiz").innerHTML = `
   <div class="fundo-modal" onmousedown="if(event.target===this)fecharModal()">
     <div class="modal ${largo ? "largo" : ""}" role="dialog" aria-modal="true">
@@ -213,7 +215,7 @@ function abrirModal(titulo, corpo, rodape, largo = false) {
   const f = $("#modal-raiz input:not([type=checkbox]), #modal-raiz select");
   if (f && window.innerWidth > 860) setTimeout(() => f.focus(), 30);
 }
-function fecharModal() { $("#modal-raiz").innerHTML = ""; }
+function fecharModal() { S.modal = null; $("#modal-raiz").innerHTML = ""; }
 function erroModal(msg) {
   let e = $("#modal-raiz .erro");
   if (!e) {
@@ -320,7 +322,7 @@ function salvarSenha(btn) {
 async function sair(silencioso) {
   if (!silencioso && S.token) { try { await api("POST", "/api/logout"); } catch (e) { /* ignora */ } }
   S.token = null; S.usuario = null; S.carrinho = {}; S.brinde = {}; S.brindeMotivo = "";
-  clearInterval(S.timerPedidos); S.timerPedidos = null; S.novos = 0; S.errosPend = undefined;
+  clearInterval(S.timerPedidos); S.timerPedidos = null; S.novos = 0; S.errosPend = undefined; S.rev = S.revVista = undefined; avisoConexao(false);
   store("rt_token", null);
   fecharModal();
   render();
@@ -707,6 +709,7 @@ async function modalConta(id) {
     `${isAdmin() ? `<button class="btn" onclick="imprimirConta(${c.conta_id})">🖨️ Imprimir conta</button>` : ""}
      ${aberta ? `<button class="btn" onclick="novoPedidoMesa(window._conta.mesa)">+ Pedido</button>` : ""}
      ${aberta && isAdmin() ? `<button class="btn btn-pri" onclick="modalFecharConta()">Fechar mesa</button>` : ""}`, true);
+  S.modal = { tipo: "conta", id: c.conta_id };
 }
 
 function darBaixa(btn, vendaId, contaId) {
@@ -730,21 +733,22 @@ function imprimirConta(id) {
   imprimirComanda({ id: `${c.conta_id} (conta)`, total: c.total, mesa: c.rotulo, pagamento: c.pagamento || "A pagar", itens, data_hora: new Date().toLocaleString("pt-BR") });
 }
 
-function modalFecharConta() {
+function modalFecharConta(manterPagamento) {
   const c = window._conta;
-  S.pagConta = S.config.pagamentos.includes(c.pagamento_sugerido) ? c.pagamento_sugerido : "";
+  if (!manterPagamento) S.pagConta = S.config.pagamentos.includes(c.pagamento_sugerido) ? c.pagamento_sugerido : "";
   const desenhar = () => ($("#fc-pags").innerHTML = S.config.pagamentos.map((p) => `<button class="${S.pagConta === p ? "ativo" : ""}" onclick="S.pagConta='${p}';desenharPagConta()">${p}</button>`).join(""));
   window.desenharPagConta = desenhar;
   abrirModal(`Fechar ${esc(c.rotulo)}`, `
     <div style="text-align:center"><div class="muted">Total a receber · ${tempoTxt(c.minutos)} de mesa</div><div style="font-size:36px;font-weight:800" class="tnum">${R(c.total)}</div></div>
     <div><div class="rot-campo">Como o cliente pagou?</div><div class="pags" id="fc-pags"></div></div>`,
     `<button class="btn" onclick="modalConta(${c.conta_id})">Voltar</button><button class="btn" onclick="imprimirConta(${c.conta_id})">🖨️ Imprimir conta</button><button class="btn btn-pri" onclick="fecharConta(this, ${c.conta_id})">Receber e liberar mesa</button>`);
+  S.modal = { tipo: "fechar", id: c.conta_id };
   desenhar();
 }
 function fecharConta(btn, id) {
   executar(btn, async () => {
     if (!S.pagConta) throw new Error("Escolha a forma de pagamento.");
-    await api("POST", `/api/contas/${id}/fechar`, { pagamento: S.pagConta });
+    await api("POST", `/api/contas/${id}/fechar`, { pagamento: S.pagConta, total_conferido: window._conta.total });
     fecharModal();
     toast("Conta recebida. Mesa liberada ✓");
     render();
@@ -754,7 +758,7 @@ function fecharConta(btn, id) {
 // ------------------------------------------------- funcionário: cardápio --
 VIEWS["cardapio-ver"] = async () => {
   const d = await api("GET", "/api/cardapio-link");
-  const link = window.REI_WEB ? `${REI_WEB.base}/cardapio.html` : d.url;
+  const link = window.REI_WEB ? `${REI_WEB.base}/cardapio-demo.html` : d.url;
   $("#conteudo").innerHTML = `
   <div class="pilha" style="max-width:520px">
     <div class="card"><div class="card-corpo pilha" style="gap:12px;align-items:center;text-align:center">
@@ -1476,10 +1480,47 @@ function salvarImpressora(btn, testar) {
   });
 }
 
+function htmlLinkSite(d) {
+  const c = d.config;
+  const internet = d.tunel.estado === "ativo" && d.tunel.url ? d.tunel.url : c.tunel_modo === "fixo" && c.url_publica ? c.url_publica : "";
+  const equipe = c.acesso_remoto_equipe === "1";
+  const peloMundo = internet && equipe;
+  const servidor = peloMundo ? internet : `http://${d.ip_local}:${d.porta}`;
+  const link = `${c.site_url}?servidor=${encodeURIComponent(servidor)}`;
+  const ligando = ["conectando", "baixando"].includes(d.tunel.estado);
+  return `<div class="card"><div class="card-cab"><h3>🔗 Link do site para a equipe (tempo real)</h3><div class="dir"><span class="tag ${peloMundo ? "ok" : "alerta"}">${peloMundo ? "Funciona pela internet" : ligando ? "Ligando…" : "Só no Wi-Fi do restaurante"}</span></div></div>
+    <div class="card-corpo pilha" style="gap:12px">
+      <div>O link do GitHub abre <b>este mesmo sistema</b>: o que for feito no celular aparece no computador, e vice-versa. No celular do funcionário, aponte a câmera para o QR Code e toque em <b>Conectar</b>.</div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center"><div class="qr-box">${gerarQR(link, 170)}</div>
+        <div class="pilha" style="gap:8px;flex:1;min-width:220px"><div class="link-grande" style="font-size:14px;word-break:break-all">${esc(link)}</div>
+          <div class="muted small">Computador do caixa: <b>${esc(servidor)}</b></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="copiarTexto('${esc(link)}')">Copiar link</button>
+          ${peloMundo ? "" : `<button class="btn btn-sm btn-pri" onclick="ligarInternetEquipe(this)" ${ligando ? "disabled" : ""}>Ligar acesso pela internet</button>`}</div></div></div>
+      ${d.tunel.erro ? `<div class="erro">${esc(d.tunel.erro)}</div>` : ""}
+      <div class="muted small">O computador do caixa precisa estar ligado, com o sistema aberto. ${c.tunel_modo === "temporario" ? "<b>Com o link rápido, o endereço muda quando o sistema é reiniciado: os celulares precisam ler o QR Code novamente.</b> " : ""}Para um endereço que nunca muda, veja Cardápio online &gt; Endereço fixo.</div>
+    </div></div>`;
+}
+function ligarInternetEquipe(btn) {
+  if (!confirm("Ligar o acesso pela internet?\n\nQuem tiver o link verá a tela de login: use senhas fortes para todos os usuários. Na primeira vez o sistema baixa o conector da Cloudflare (cerca de 40 MB).")) return;
+  executar(btn, async () => {
+    await api("PUT", "/api/loja", { acesso_remoto_equipe: true });
+    const d = await api("GET", "/api/loja");
+    if (d.config.tunel_modo === "off") await api("POST", "/api/tunel", { modo: "temporario" });
+    toast("Ligando o acesso pela internet…");
+    await VIEWS.sistema();
+  });
+}
+
 VIEWS.sistema = async () => {
   const imp = window.REI_WEB ? null : await api("GET", "/api/impressora");
+  const loja = window.REI_WEB ? null : await api("GET", "/api/loja");
+  clearInterval(S.timer);
+  if (loja && ["conectando", "baixando"].includes(loja.tunel.estado)) {
+    S.timer = setInterval(() => { if (S.tela === "sistema" && !$("#modal-raiz .modal")) VIEWS.sistema().catch(() => {}); }, 4000);
+  }
   $("#conteudo").innerHTML = `
   <div class="pilha" style="max-width:760px">
+    ${loja ? htmlLinkSite(loja) : ""}
     ${imp ? htmlImpressora(imp) : ""}
     ${window.REI_WEB ? REI_WEB.htmlSistema() : `<div class="card"><div class="card-cab"><h3>Acessar pelo celular</h3></div><div class="card-corpo pilha" style="gap:8px">
       <div>No celular (conectado ao <b>mesmo Wi-Fi</b>), abra o app <b>Rei da Tilápia</b> e informe o endereço:</div>
@@ -1545,12 +1586,91 @@ function atualizarBadges() {
   document.title = S.novos ? `(${S.novos}) Novo pedido · Rei da Tilápia` : "Rei da Tilápia · Gestão";
 }
 
+// ------------------------------------------------------------ tempo real --
+const TELAS_AO_VIVO = ["mesas", "painel", "pedidos", "descartes", "vendas", "produtos", "financeiro", "pdv"];
+
+function avisoConexao(caiu) {
+  let el = $("#sem-conexao");
+  if (!caiu) { if (el) el.remove(); return; }
+  if (el) return;
+  el = document.createElement("div");
+  el.id = "sem-conexao";
+  el.textContent = "⚠️ Sem conexão com o computador do caixa. As telas não estão atualizando; tentando de novo…";
+  document.body.appendChild(el);
+}
+
+// redesenha o que está na tela quando alguém, em qualquer aparelho, altera alguma coisa
+async function atualizarAoVivo() {
+  if (S.atualizando || S.rev === S.revVista || !S.usuario) return;
+  S.atualizando = true;
+  const rev = S.rev;
+  try {
+    if ($("#modal-raiz .modal")) {
+      const m = S.modal;
+      if (!m) return; // janela de formulário aberta: atualiza depois que fechar
+      let c;
+      try { c = await api("GET", `/api/contas/${m.id}`); } catch (e) { fecharModal(); toast(e.message, true); return; }
+      if (S.modal !== m) return;
+      if (m.tipo === "conta") {
+        const rolagem = $("#modal-raiz .modal-corpo").scrollTop;
+        await modalConta(m.id);
+        if ($("#modal-raiz .modal-corpo")) $("#modal-raiz .modal-corpo").scrollTop = rolagem;
+      } else if (c.status !== "aberta") {
+        fecharModal();
+        toast("Esta mesa já foi fechada em outro aparelho.");
+      } else if (c.total !== window._conta.total) {
+        window._conta = c;
+        modalFecharConta(true);
+        toast("A conta mudou: confira o novo total.");
+      }
+      S.revVista = rev;
+      return;
+    }
+    if (!TELAS_AO_VIVO.includes(S.tela) || !$("#conteudo")) { S.revVista = rev; return; }
+    const foco = document.activeElement;
+    if (S.tela === "pdv") { // atualiza estoque e mesas sem apagar o que está sendo digitado
+      const [produtos, mesas] = await Promise.all([api("GET", "/api/produtos"), api("GET", "/api/mesas")]);
+      if (S.tela !== "pdv" || !$("#pdv-produtos")) return;
+      S.produtos = produtos;
+      S.mesas = mesas;
+      desenharProdutos();
+      if (!(foco && foco.matches("input, textarea, select") && foco.closest("#carrinho"))) desenharCarrinho();
+      else for (const b of document.querySelectorAll(".escolha-mesa button:not(.largo)")) {
+        b.classList.toggle("ocupada", !!mesas.mesas.find((m) => m.mesa === b.textContent)?.ocupada);
+      }
+    } else {
+      if (foco && foco.matches("input, textarea, select") && foco.closest("#conteudo")) return;
+      const escolhas = [...document.querySelectorAll("select[data-erro]")].map((s) => [s.dataset.erro, s.dataset.item, s.value]);
+      const rolagem = window.scrollY;
+      clearInterval(S.timer);
+      await VIEWS[S.tela](true);
+      for (const [erro, item, valor] of escolhas) {
+        const s = $(`select[data-erro="${erro}"][data-item="${item}"]`);
+        if (s) s.value = valor;
+      }
+      window.scrollTo(0, rolagem);
+    }
+    S.revVista = rev;
+  } catch (e) {
+    /* tenta de novo na próxima consulta */
+  } finally {
+    S.atualizando = false;
+  }
+}
+
 async function verificarPedidos() {
   if (!S.usuario || S.usuario.trocar_senha) return;
   let r;
-  try { r = await api("GET", "/api/pedidos/resumo"); } catch (e) { return; }
+  try { r = await api("GET", "/api/pedidos/resumo"); } catch (e) {
+    S.falhas = (S.falhas || 0) + 1;
+    if (S.falhas >= 2 && S.usuario) avisoConexao(true);
+    return;
+  }
+  S.falhas = 0;
+  avisoConexao(false);
+  if (S.revVista === undefined) S.revVista = r.rev;
+  S.rev = r.rev;
   const chegouNovo = S.ultimoPedido !== null && r.ultimo > S.ultimoPedido && r.novos > 0;
-  const mudou = S.ultimoPedido !== null && (r.ultimo !== S.ultimoPedido || r.novos !== S.novos);
   S.ultimoPedido = r.ultimo;
   S.novos = r.novos;
   const antes = S.errosPend;
@@ -1560,7 +1680,6 @@ async function verificarPedidos() {
     tocarAlerta();
     toast("⚠️ Pedido incluído errado aguardando sua confirmação");
   }
-  if (antes !== undefined && antes !== S.errosPend && S.tela === "descartes" && !$("#modal-raiz .modal")) VIEWS.descartes().catch(() => {});
   if (chegouNovo) {
     tocarAlerta();
     toast("🔔 Novo pedido online chegou!");
@@ -1569,13 +1688,14 @@ async function verificarPedidos() {
     tocarAlerta(); // lembra a cada 30s enquanto houver pedido aguardando
     S.ultimoAlerta = Date.now();
   }
-  if (mudou && S.tela === "pedidos" && !$("#modal-raiz .modal")) VIEWS.pedidos(true).catch(() => {});
+  await atualizarAoVivo();
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.timerPedidos) verificarPedidos(); });
 
 function iniciarAlertaPedidos() {
   if (S.timerPedidos) { atualizarBadges(); return; }
   verificarPedidos();
-  S.timerPedidos = setInterval(verificarPedidos, 10000);
+  S.timerPedidos = setInterval(verificarPedidos, 3000);
 }
 
 const PROXIMOS = {

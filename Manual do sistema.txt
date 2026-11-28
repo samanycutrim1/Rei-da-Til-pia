@@ -1,6 +1,6 @@
 =====================================================================
    REI DA TILÁPIA - BAR E GASTRONOMIA
-   Sistema de Gestão v3.3: Vendas, Estoque, Financeiro,
+   Sistema de Gestão v3.4: Vendas, Estoque, Financeiro,
    Cardápio Digital, Pedidos Online e Auditoria por Câmeras (IA)
 =====================================================================
 
@@ -505,14 +505,26 @@ PROBLEMAS COMUNS
    o lixo, use "Pedido errado".
 
 
-12) VERSÃO NO NAVEGADOR (GITHUB PAGES)
---------------------------------------
-   O sistema também abre como página na internet (veja o arquivo
-   README.md). Nessa versão:
-   - os dados ficam somente no navegador daquele aparelho;
-   - celulares e outros computadores NÃO compartilham as vendas, e pedidos
-     do cardápio não chegam ao caixa de outro aparelho;
-   - não há auditoria por câmeras nem acesso pela internet (túnel);
-   - baixe a cópia de segurança com frequência (Sistema e backup).
-   Para o dia a dia do restaurante com vários aparelhos, use o programa
-   instalado no computador do caixa.
+12) LINK DO SITE EM TEMPO REAL (novo na v3.4)
+---------------------------------------------
+ O link do GitHub leva o celular ATÉ ESTE COMPUTADOR. O que for feito
+ pelo link ou pelo programa fica no mesmo lugar, e as telas se
+ atualizam sozinhas em cerca de 3 segundos.
+
+ CONECTAR UM CELULAR
+   1. No caixa: Sistema e backup > "Link do site para a equipe".
+   2. Somente no Wi-Fi: o QR Code já funciona.
+      De qualquer lugar: clique em "Ligar acesso pela internet" e espere
+      a etiqueta ficar verde. Use senhas fortes.
+   3. No celular, leia o QR Code com a câmera e toque em "Conectar".
+   4. Entre com o usuário do funcionário.
+
+ IMPORTANTE
+   - O computador do caixa precisa estar ligado, com o sistema aberto.
+   - Com o link rápido, o endereço muda quando o sistema é reiniciado:
+     leia o QR Code de novo (e reimprima o QR das mesas, se ele foi
+     impresso com esse endereço).
+   - Se aparecer a faixa vermelha "Sem conexão", o que for tocado NÃO
+     foi enviado: confira o Wi-Fi/internet e o computador do caixa.
+   - A "demonstração" (demo.html) não tem ligação com o caixa: não use
+     no atendimento.

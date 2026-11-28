@@ -590,7 +590,7 @@ async function renderAcompanhar(codigo) {
   $("#app").innerHTML = `<div class="carregando"><img src="/logo.jpg" alt=""><span>Carregando pedido…</span></div>`;
   window.scrollTo(0, 0);
   await desenhar();
-  E.timerAcomp = setInterval(desenhar, 8000);
+  E.timerAcomp = setInterval(desenhar, 4000);
 }
 
 async function copiarPix() {

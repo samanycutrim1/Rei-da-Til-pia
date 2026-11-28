@@ -401,3 +401,6 @@ details summary { cursor: pointer; color: var(--laranja-2); font-weight: 600; }
 .mesa.ocupada .sit { color: #b25400; }
 .mesa.novo { border-color: #e53935; background: #fff0ef; }
 .mesa.novo .sit { color: #c62828; }
+
+/* sem conexão com o caixa */
+#sem-conexao { position: fixed; left: 0; right: 0; top: 0; z-index: 9999; background: #b3261e; color: #fff; font-weight: 700; font-size: 14px; text-align: center; padding: 10px 14px; }

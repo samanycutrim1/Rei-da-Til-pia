@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """Monta o site do GitHub Pages na pasta _site, a partir da mesma pasta "app" do programa.
 
+  index.html / cardapio.html          levam ao computador do caixa (dados em tempo real)
+  demo.html / cardapio-demo.html      demonstração que roda só no navegador do aparelho
+
 Uso:  python web/montar_pages.py
 """
 import io
@@ -37,20 +40,22 @@ def main():
     for origem in (os.path.join(APP, "servidor.py"), os.path.join(APP, "ia_cameras.py"), os.path.join(APP, "impressora.py"),
                    os.path.join(WEB, "motor_web.py")):
         shutil.copy(origem, os.path.join(SITE, "py"))
-    shutil.copy(os.path.join(WEB, "navegador.js"), SITE)
+    for nome in ("navegador.js", "conectar.js", "conexao.json"):
+        shutil.copy(os.path.join(WEB, nome), SITE)
 
     estaticos = "|".join(re.escape(n) for n in sorted(os.listdir(os.path.join(APP, "static")), key=len, reverse=True))
     # o Pages publica em /nome-do-repositorio/, então os caminhos precisam ser relativos
     absoluto = re.compile(r"""(?<=["'(])/(?=(?:%s)["')?])""" % estaticos)
 
     for nome in os.listdir(SITE):
-        if not nome.endswith((".html", ".js", ".webmanifest", ".json", ".css")) or nome in ("navegador.js", "qrcode.js"):
+        if not nome.endswith((".html", ".js", ".webmanifest", ".json", ".css")) or nome in (
+                "navegador.js", "conectar.js", "conexao.json", "qrcode.js"):
             continue
         caminho = os.path.join(SITE, nome)
         t = absoluto.sub("", ler(caminho))
         if nome == "app.js":
-            t = trocar(nome, t, 'href="/cardapio"', 'href="cardapio.html"')
-            t = trocar(nome, t, "${base.url}/cardapio", "${base.url}/cardapio.html")
+            t = trocar(nome, t, 'href="/cardapio"', 'href="cardapio-demo.html"')
+            t = trocar(nome, t, "${base.url}/cardapio", "${base.url}/cardapio-demo.html")
             t = trocar(nome, t, "${location.origin}/", '${new URL(".", location.href).href}')
         if nome == "cardapio.webmanifest":
             t = trocar(nome, t, '"start_url": "/cardapio"', '"start_url": "cardapio.html"')
@@ -62,6 +67,16 @@ def main():
         if nome == "cardapio.html":
             t = trocar(nome, t, '<script src="cardapio.js"></script>', '<script src="navegador.js"></script>\n<script src="cardapio.js"></script>')
         gravar(caminho, t)
+
+    # a demonstração passa para outro nome; a entrada do site conecta ao caixa
+    os.replace(os.path.join(SITE, "index.html"), os.path.join(SITE, "demo.html"))
+    os.replace(os.path.join(SITE, "cardapio.html"), os.path.join(SITE, "cardapio-demo.html"))
+    modelo = ler(os.path.join(WEB, "conectar.html"))
+    for arquivo, pagina, titulo, manifesto in (
+            ("index.html", "sistema", "Rei da Tilápia · Gestão", "manifest.json"),
+            ("cardapio.html", "cardapio", "Rei da Tilápia · Cardápio", "cardapio.webmanifest")):
+        t = modelo.replace("__PAGINA__", pagina).replace("__TITULO__", titulo).replace("__MANIFESTO__", manifesto)
+        gravar(os.path.join(SITE, arquivo), t)
 
     gravar(os.path.join(SITE, ".nojekyll"), "")
     print("Site montado em", SITE)
