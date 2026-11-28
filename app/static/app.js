@@ -119,7 +119,7 @@ const TELAS = [
   { id: "painel", titulo: "Painel", icone: "painel", admin: true },
   { id: "mesas", titulo: "Mesas", icone: "mesas" },
   { id: "pdv", titulo: "Novo pedido", curto: "Pedir", icone: "vender" },
-  { id: "pedidos", titulo: "Pedidos do cardápio", curto: "Pedidos", icone: "pedidos" },
+  { id: "pedidos", titulo: "Pedidos", icone: "pedidos" },
   { id: "cardapio-ver", titulo: "Cardápio / QR Code", curto: "Cardápio", icone: "cardapio", func: true },
   { id: "vendas", titulo: "Vendas", icone: "vendas", admin: true },
   { id: "descartes", titulo: "Pedidos errados / descartes", curto: "Descartes", icone: "descarte", admin: true },
@@ -508,6 +508,7 @@ async function finalizarVenda(btn) {
     const motivo = S.brindeMotivo.trim();
     const mesaNum = S.destino === "balcao" ? 0 : Number(S.destino);
     const r = await api("POST", "/api/vendas", { itens, pagamento: S.pag, mesa_num: mesaNum, mesa: mesaNum ? "" : S.mesa, abrir_conta: !mesaNum && !naHora, observacao: S.obs, desconto, brinde_motivo: motivo });
+    if (r.pedido_id) S.ultimoPedido = Math.max(S.ultimoPedido || 0, r.pedido_id);
     const venda = { id: r.id, total: r.total, mesa: rotuloMesa(r.mesa), pagamento: r.pagamento, desconto, brinde_motivo: tc.brindes ? motivo : "",
       itens: snapshot.flatMap((i) => i.brinde >= i.quantidade
         ? [{ nome: i.p.nome, quantidade: i.quantidade, preco_unit: 0, brinde: 1 }]
@@ -1670,7 +1671,7 @@ async function verificarPedidos() {
   avisoConexao(false);
   if (S.revVista === undefined) S.revVista = r.rev;
   S.rev = r.rev;
-  const chegouNovo = S.ultimoPedido !== null && r.ultimo > S.ultimoPedido && r.novos > 0;
+  const chegouNovo = S.ultimoPedido !== null && r.ultimo > S.ultimoPedido;
   S.ultimoPedido = r.ultimo;
   S.novos = r.novos;
   const antes = S.errosPend;
@@ -1682,7 +1683,7 @@ async function verificarPedidos() {
   }
   if (chegouNovo) {
     tocarAlerta();
-    toast("🔔 Novo pedido online chegou!");
+    toast("🔔 Novo pedido chegou!");
     S.ultimoAlerta = Date.now();
   } else if (r.novos > 0 && Date.now() - (S.ultimoAlerta || 0) > 30000) {
     tocarAlerta(); // lembra a cada 30s enquanto houver pedido aguardando
@@ -1736,7 +1737,7 @@ function htmlPedido(p) {
       <span class="muted small ${atrasado ? "neg" : ""}" style="margin-left:auto">${horaBR(p.criado_em)} · há ${min} min</span>
     </div>
     <div class="ped-corpo">
-      <div><b>${esc(p.cliente_nome)}</b>${p.telefone ? ` · <a href="${wa}" target="_blank" rel="noopener">${esc(p.telefone)}</a>` : ""}</div>
+      <div><span class="tag">${p.origem === "equipe" ? "Equipe" : "Cardápio"}</span> <b>${esc(p.cliente_nome)}</b>${p.telefone ? ` · <a href="${wa}" target="_blank" rel="noopener">${esc(p.telefone)}</a>` : ""}</div>
       ${p.endereco ? `<div class="ped-end">📍 ${esc(p.endereco)}${p.referencia ? ` <span class="muted">(${esc(p.referencia)})</span>` : ""}</div>` : ""}
       <div class="ped-itens">${p.itens.map((i) => `<div><b>${i.quantidade}×</b> ${esc(i.nome)}${i.observacao ? `<div class="obs">↳ ${esc(i.observacao)}</div>` : ""}</div>`).join("")}</div>
       ${p.observacao ? `<div class="obs-geral">Obs.: ${esc(p.observacao)}</div>` : ""}

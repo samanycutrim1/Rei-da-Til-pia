@@ -7,13 +7,13 @@ ManifestDPIAware true
 !define APPNAME "Rei da Tilápia"
 !define APPID "ReiDaTilapia"
 !define EXE "ReiDaTilapia.exe"
-!define VERSION "3.4.0"
+!define VERSION "3.5.0"
 !define WV2 "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}"
 
 Name "${APPNAME}"
 Caption "${APPNAME} - Instalação"
-OutFile "ReiDaTilapia_Instalador_v3.4.exe"
+OutFile "ReiDaTilapia_Instalador_v3.5.exe"
 InstallDir "$PROGRAMFILES64\Rei da Tilapia"
 InstallDirRegKey HKLM "Software\${APPID}" "InstallDir"
 RequestExecutionLevel admin

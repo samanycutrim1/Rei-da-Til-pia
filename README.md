@@ -1,4 +1,4 @@
-# Rei da Tilápia · Sistema de Gestão (v3.4)
+# Rei da Tilápia · Sistema de Gestão (v3.5)
 
 **Mesas e contas**, pedidos, impressão de comandas (Bematech MP-4200 TH), **pedido incluído errado / descartes**, estoque, financeiro, cardápio digital com QR Code, pedidos online e auditoria por câmeras.
 
@@ -7,7 +7,7 @@
 
 ## Baixar o programa para Windows
 
-**[Baixar ReiDaTilapia_Instalador_v3.4.exe](download/ReiDaTilapia_Instalador_v3.4.exe)** (na página que abrir, use o botão de download). Instale no computador do caixa. O projeto do app Android está na pasta `android/`.
+**[Baixar ReiDaTilapia_Instalador_v3.5.exe](download/ReiDaTilapia_Instalador_v3.5.exe)** (na página que abrir, use o botão de download). Instale no computador do caixa. O projeto do app Android está na pasta `android/`.
 
 | Versão | Onde roda | Dados | Vários aparelhos | Câmeras / pedidos pela internet |
 |---|---|---|---|---|
@@ -23,7 +23,7 @@
    ```
    git init -b main
    git add .
-   git commit -m "Rei da Tilapia v3.4"
+   git commit -m "Rei da Tilapia v3.5"
    git remote add origin https://github.com/SEU-USUARIO/SEU-REPOSITORIO.git
    git push -u origin main
    ```

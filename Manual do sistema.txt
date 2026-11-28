@@ -1,6 +1,6 @@
 =====================================================================
    REI DA TILÁPIA - BAR E GASTRONOMIA
-   Sistema de Gestão v3.4: Vendas, Estoque, Financeiro,
+   Sistema de Gestão v3.5: Vendas, Estoque, Financeiro,
    Cardápio Digital, Pedidos Online e Auditoria por Câmeras (IA)
 =====================================================================
 
@@ -528,3 +528,14 @@ PROBLEMAS COMUNS
      foi enviado: confira o Wi-Fi/internet e o computador do caixa.
    - A "demonstração" (demo.html) não tem ligação com o caixa: não use
      no atendimento.
+
+
+13) ABA PEDIDOS (novo na v3.5)
+-----------------------------
+ Mostra os pedidos dos clientes (etiqueta Cardápio) e os lançados pelos
+ funcionários (etiqueta Equipe).
+   - Pedido do cliente: entra em "Novos"; precisa ser confirmado.
+   - Pedido do funcionário: já entra em "Confirmados / em preparo".
+   - Avance: Iniciar preparo > Marcar como pronto > Servido. "Servido"
+     é o mesmo que dar baixa na mesa.
+   - Um alarme toca nos aparelhos abertos quando chega um pedido.

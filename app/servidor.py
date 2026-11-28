@@ -37,7 +37,7 @@ try:
 except ImportError:
     pass
 
-VERSAO = "3.4"
+VERSAO = "3.5"
 PORTA = int(os.environ.get("REI_PORTA", "8080"))
 if getattr(sys, "frozen", False):  # executável gerado pelo PyInstaller
     BASE = os.path.dirname(sys.executable)
@@ -414,6 +414,12 @@ def iniciar_banco():
     adicionar_coluna(con, "vendas", "entregue_em", "TEXT")
     adicionar_coluna(con, "vendas", "entregue_por", "INTEGER")
     con.execute("CREATE INDEX IF NOT EXISTS ix_vendas_conta ON vendas(conta_id)")
+    adicionar_coluna(con, "pedidos", "origem", "TEXT NOT NULL DEFAULT 'cardapio'")
+    # pedidos de mesa lançados antes desta versão e ainda não entregues passam a aparecer em Pedidos
+    for v in con.execute(
+        """SELECT v.id FROM vendas v JOIN contas c ON c.id=v.conta_id WHERE v.status='ok' AND c.status='aberta'
+           AND v.pedido_id IS NULL AND v.entregue_em IS NULL ORDER BY v.id""").fetchall():
+        criar_pedido_equipe(con, v["id"])
     cols = [r["name"] for r in con.execute("PRAGMA table_info(produtos)")]
     if "setor" not in cols:
         con.execute("ALTER TABLE produtos ADD COLUMN setor TEXT NOT NULL DEFAULT 'cozinha'")
@@ -1050,6 +1056,30 @@ def api_movimentos(ctx):
     ))
 
 
+# ---- pedidos lançados pela equipe
+def criar_pedido_equipe(con, venda_id):
+    """Coloca na fila de Pedidos (cozinha) o que o funcionário lançou. A venda já existe: o pedido
+    entra confirmado e acompanha preparo, pronto e entregue."""
+    v = con.execute("SELECT * FROM vendas WHERE id=?", (venda_id,)).fetchone()
+    mesa = v["mesa"] or ""
+    na_mesa = mesa.isdigit()
+    ts = v["data_hora"]
+    cur = con.execute(
+        """INSERT INTO pedidos (codigo, criado_em, data, atualizado_em, tipo, status, cliente_nome, mesa, observacao,
+           pagamento, subtotal, taxa_entrega, total, venda_id, atendido_por, origem)
+           VALUES (?,?,?,?,?,'aceito',?,?,?,?,?,0,?,?,?,'equipe')""",
+        (secrets.token_urlsafe(9), ts, v["data"], ts, "mesa" if na_mesa else "retirada",
+         "" if na_mesa else mesa.removeprefix("Balcão: "), mesa if na_mesa else "", v["observacao"], v["pagamento"],
+         v["total"] + v["desconto"], v["total"], venda_id, v["usuario_id"]))
+    pid = cur.lastrowid
+    con.execute(
+        """INSERT INTO pedido_itens (pedido_id, produto_id, nome, quantidade, preco_unit, observacao)
+           SELECT ?, produto_id, nome, quantidade, preco_unit, '' FROM venda_itens WHERE venda_id=? ORDER BY id""",
+        (pid, venda_id))
+    con.execute("UPDATE vendas SET pedido_id=? WHERE id=?", (pid, venda_id))
+    return pid
+
+
 # ---- mesas (conta aberta)
 # Cada pedido continua sendo uma venda. Enquanto a conta da mesa está aberta, a venda fica com o
 # pagamento "Conta aberta"; o administrador escolhe a forma de pagamento ao fechar a mesa.
@@ -1301,7 +1331,7 @@ def folha_venda(con, venda_id, colunas, valores=True):
          "aviso": "VENDA CANCELADA" if v["status"] != "ok" else ""}
     if v["pedido_id"]:  # pedido pelo cardápio: leva as observações de cada item e os dados do cliente
         p = con.execute("SELECT * FROM pedidos WHERE id=?", (v["pedido_id"],)).fetchone()
-        if p:
+        if p and p["origem"] == "cardapio":
             d.update(dados_pedido(con, p))
     d["sem_valores"] = not valores
     return IMP.montar_comanda(d, colunas)
@@ -1763,10 +1793,12 @@ def api_venda_criar(ctx):
                              brinde_motivo=brinde_motivo)
     if destino:
         ctx.con.execute("UPDATE vendas SET conta_id=? WHERE id=?", (obter_conta(ctx.con, destino, ctx.usuario["id"]), vid))
+        pedido_id = criar_pedido_equipe(ctx.con, vid)
     else:  # venda de balcão paga na hora (administrador): já sai entregue
         ctx.con.execute("UPDATE vendas SET entregue_em=data_hora, entregue_por=usuario_id WHERE id=?", (vid,))
     ctx.con.commit()
     r = {"ok": True, "id": vid, "total": total, "pagamento": pagamento, "mesa": mesa,
+         "pedido_id": pedido_id if destino else None,
          "impressao": impressao_automatica(ctx.con, vid)}
     return r if ctx.admin else sem_valores(r)
 
@@ -1965,6 +1997,8 @@ def pedido_completo(con, p, publico=False):
     ))
     d["status_rotulo"] = rotulo_status(p["status"], p["tipo"])
     d["tipo_rotulo"] = TIPOS_PEDIDO.get(p["tipo"], p["tipo"])
+    if p["origem"] == "equipe" and p["tipo"] == "retirada":
+        d["tipo_rotulo"] = "Balcão / viagem"
     if publico:
         for k in ("ip", "atendido_por", "venda_id"):
             d.pop(k, None)
@@ -2026,7 +2060,7 @@ def api_pedido_status(ctx, id):
         if p["venda_id"]:
             exigir(len(motivo) >= 4, "Explique o motivo do cancelamento.")
             exigir_pode_cancelar(ctx, p["venda_id"])
-            cancelar_venda(ctx.con, p["venda_id"], ctx.usuario["id"], f"Pedido online #{id}: {motivo}")
+            cancelar_venda(ctx.con, p["venda_id"], ctx.usuario["id"], f"Pedido #{id}: {motivo}")
         ctx.con.execute("UPDATE pedidos SET status='cancelado', motivo=?, atualizado_em=?, atendido_por=COALESCE(atendido_por, ?) WHERE id=?",
                         (motivo, ts, ctx.usuario["id"], id))
         ctx.con.commit()
