@@ -1,0 +1,32 @@
+COMO GERAR O INSTALADOR (para técnicos)
+=======================================
+Requisitos: Windows 10/11 64 bits com Python 3.11 e NSIS 3 instalados
+(ou Linux com Wine + Python 3.11 para Windows + NSIS).
+
+1) Na pasta "app":
+   py -3.11 -m pip install pyinstaller==6.22.3 pywebview==6.2.1 pystray==0.19.5 pillow==13.0.0 pythonnet==3.2.1
+   (Python 3.11 obrigatório: o componente de câmeras baixado é para cp311)
+   py -3.11 -m PyInstaller --noconfirm --clean --windowed --name ReiDaTilapia ^
+      --icon static\favicon.ico --version-file ..\instalador\versao.txt ^
+      --add-data "static;static" ^
+      --add-binary "<pasta do python>\python3.dll;." ^
+      --add-binary "<pasta do python>\vcruntime140_1.dll;." ^
+      --hidden-import ia_cameras --hidden-import servidor --hidden-import deps_ia --hidden-import impressora ^
+      --collect-submodules webview --exclude-module tkinter ^
+      --exclude-module numpy --exclude-module cv2 app_desktop.py
+   O OpenCV/numpy NÃO vão no instalador: o programa baixa do PyPI quando o
+   administrador clica em Auditoria IA > "Instalar agora".
+
+2) Copie para a pasta "instalador": a pasta app\dist (como "dist"),
+   app\static (como "static") e o manual como "Manual.txt".
+
+3) makensis instalador.nsi   ->  ReiDaTilapia_Instalador_v3.3.exe
+
+Para testar sem instalar:  py -3.11 app\app_desktop.py
+Modo console antigo:       py -3.11 app\servidor.py
+
+SEM INSTALAR NADA (GitHub): envie a pasta do projeto para um repositorio
+no GitHub, va em Actions > "Gerar instalador do Windows" > Run workflow e baixe
+o ReiDaTilapia_Instalador_v3.3.exe em Artifacts. O fluxo fica em
+.github/workflows/gerar-instalador.yml (copie o manual como "Manual do sistema.txt"
+na raiz do repositorio, como esta aqui).

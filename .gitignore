@@ -1,0 +1,20 @@
+# gerados
+_site/
+__pycache__/
+*.pyc
+app/build/
+app/dist/
+app/*.spec
+instalador/dist/
+instalador/static/
+instalador/Manual.txt
+*.exe
+*.zip
+
+# dados reais do restaurante: nunca enviar
+dados/
+app/dados/
+app/componentes/
+componentes/
+*.db
+.claude/

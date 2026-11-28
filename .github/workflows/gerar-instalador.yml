@@ -1,0 +1,48 @@
+# Gera o instalador do Windows (ReiDaTilapia_Instalador_v3.3.exe) no GitHub, sem instalar nada no seu computador.
+# Como usar: aba "Actions" > "Gerar instalador do Windows" > "Run workflow" > ao terminar, baixe em "Artifacts".
+# Mesmos passos do arquivo instalador\COMO_GERAR_O_INSTALADOR.txt.
+name: Gerar instalador do Windows
+on:
+  workflow_dispatch:
+jobs:
+  instalador:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # obrigatório: o componente de câmeras baixado é para cp311
+      - name: Instalar dependências
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller==6.22.3 pywebview==6.2.1 pystray==0.19.5 pillow==13.0.0 pythonnet==3.2.1
+          choco install nsis -y --no-progress
+      - name: Gerar o programa (PyInstaller)
+        shell: pwsh
+        working-directory: app
+        run: |
+          $py = python -c "import sys; print(sys.base_prefix)"
+          python -m PyInstaller --noconfirm --clean --windowed --name ReiDaTilapia `
+            --icon static\favicon.ico --version-file ..\instalador\versao.txt `
+            --add-data "static;static" `
+            --add-binary "$py\python3.dll;." `
+            --add-binary "$py\vcruntime140_1.dll;." `
+            --hidden-import ia_cameras --hidden-import servidor --hidden-import deps_ia --hidden-import impressora `
+            --collect-submodules webview --exclude-module tkinter `
+            --exclude-module numpy --exclude-module cv2 app_desktop.py
+      - name: Montar pasta do instalador
+        shell: pwsh
+        run: |
+          Copy-Item app\dist instalador\dist -Recurse
+          Copy-Item app\static instalador\static -Recurse
+          Copy-Item "Manual do sistema.txt" instalador\Manual.txt
+      - name: Gerar o .exe do instalador (NSIS)
+        shell: pwsh
+        working-directory: instalador
+        run: |
+          & "C:\Program Files (x86)\NSIS\makensis.exe" instalador.nsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ReiDaTilapia-instalador
+          path: instalador/ReiDaTilapia_Instalador_v3.3.exe

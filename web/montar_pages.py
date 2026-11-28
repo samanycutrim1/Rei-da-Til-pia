@@ -1,0 +1,71 @@
+# -*- coding: utf-8 -*-
+"""Monta o site do GitHub Pages na pasta _site, a partir da mesma pasta "app" do programa.
+
+Uso:  python web/montar_pages.py
+"""
+import io
+import os
+import re
+import shutil
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP = os.path.join(RAIZ, "app")
+WEB = os.path.join(RAIZ, "web")
+SITE = os.path.join(RAIZ, "_site")
+
+
+def ler(caminho):
+    with io.open(caminho, encoding="utf-8") as f:
+        return f.read()
+
+
+def gravar(caminho, conteudo):
+    with io.open(caminho, "w", encoding="utf-8", newline="\n") as f:
+        f.write(conteudo)
+
+
+def trocar(nome, texto, antigo, novo):
+    if antigo not in texto:
+        raise SystemExit(f"ERRO: trecho não encontrado em {nome}: {antigo!r} (a tela mudou? ajuste montar_pages.py)")
+    return texto.replace(antigo, novo)
+
+
+def main():
+    shutil.rmtree(SITE, ignore_errors=True)
+    shutil.copytree(os.path.join(APP, "static"), SITE)
+    os.makedirs(os.path.join(SITE, "py"))
+    for origem in (os.path.join(APP, "servidor.py"), os.path.join(APP, "ia_cameras.py"), os.path.join(APP, "impressora.py"),
+                   os.path.join(WEB, "motor_web.py")):
+        shutil.copy(origem, os.path.join(SITE, "py"))
+    shutil.copy(os.path.join(WEB, "navegador.js"), SITE)
+
+    estaticos = "|".join(re.escape(n) for n in sorted(os.listdir(os.path.join(APP, "static")), key=len, reverse=True))
+    # o Pages publica em /nome-do-repositorio/, então os caminhos precisam ser relativos
+    absoluto = re.compile(r"""(?<=["'(])/(?=(?:%s)["')?])""" % estaticos)
+
+    for nome in os.listdir(SITE):
+        if not nome.endswith((".html", ".js", ".webmanifest", ".json", ".css")) or nome in ("navegador.js", "qrcode.js"):
+            continue
+        caminho = os.path.join(SITE, nome)
+        t = absoluto.sub("", ler(caminho))
+        if nome == "app.js":
+            t = trocar(nome, t, 'href="/cardapio"', 'href="cardapio.html"')
+            t = trocar(nome, t, "${base.url}/cardapio", "${base.url}/cardapio.html")
+            t = trocar(nome, t, "${location.origin}/", '${new URL(".", location.href).href}')
+        if nome == "cardapio.webmanifest":
+            t = trocar(nome, t, '"start_url": "/cardapio"', '"start_url": "cardapio.html"')
+            t = trocar(nome, t, '"scope": "/"', '"scope": "./"')
+        if nome == "manifest.json":
+            t = trocar(nome, t, '"start_url": "/"', '"start_url": "./"')
+        if nome == "index.html":
+            t = trocar(nome, t, '<script src="app.js"></script>', '<script src="navegador.js"></script>\n<script src="app.js"></script>')
+        if nome == "cardapio.html":
+            t = trocar(nome, t, '<script src="cardapio.js"></script>', '<script src="navegador.js"></script>\n<script src="cardapio.js"></script>')
+        gravar(caminho, t)
+
+    gravar(os.path.join(SITE, ".nojekyll"), "")
+    print("Site montado em", SITE)
+
+
+if __name__ == "__main__":
+    main()

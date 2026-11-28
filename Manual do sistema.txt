@@ -1,0 +1,518 @@
+=====================================================================
+   REI DA TILÁPIA - BAR E GASTRONOMIA
+   Sistema de Gestão v3.3: Vendas, Estoque, Financeiro,
+   Cardápio Digital, Pedidos Online e Auditoria por Câmeras (IA)
+=====================================================================
+
+COMO FUNCIONA
+-------------
+É um PROGRAMA DE WINDOWS: instale uma vez e abra pelo ícone, como
+qualquer outro programa. Não precisa instalar Python nem abrir janela
+preta. O programa abre numa janela própria e deixa um ícone do Rei da
+Tilápia ao lado do relógio do Windows (bandeja).
+
+Ele fica no COMPUTADOR DO CAIXA. Os celulares dos funcionários acessam
+esse computador pelo Wi-Fi do restaurante (app Android ou navegador).
+Os CLIENTES abrem o cardápio digital pelo celular (QR code na mesa ou
+link) e fazem pedidos sem garçom. Para clientes FORA do restaurante
+(delivery/retirada), ative o "Acesso pela internet" (seção 7).
+
+Os dados ficam em:  C:\Users\<seu usuário>\AppData\Local\ReiDaTilapia\dados
+(atalho: ícone ao lado do relógio > "Abrir pasta de dados e backups").
+
+
+1) INSTALAÇÃO (uma vez só)
+--------------------------
+ a) Dê dois cliques em  ReiDaTilapia_Instalador.exe.
+    Se aparecer "O Windows protegeu o computador", clique em
+    "Mais informações" > "Executar assim mesmo" (o programa não tem
+    assinatura digital paga; isso é normal para programas próprios).
+ b) Avance as telas (Avançar > Instalar > Concluir). O instalador:
+    - cria os atalhos na Área de Trabalho e no Menu Iniciar;
+    - libera o programa no Firewall do Windows (para os celulares);
+    - aparece em "Adicionar ou remover programas".
+ c) Na primeira vez que abrir, o programa pergunta se você já usava a
+    versão anterior (a que abria pelo INICIAR_SISTEMA.bat):
+    - SIM: escolha a pasta antiga (ex.: C:\ReiDaTilapia) e seus
+      produtos, vendas, usuários, fotos e câmeras são importados;
+    - NÃO: começa do zero.
+    Dá para importar depois: ícone ao lado do relógio >
+    "Importar dados da versão anterior…".
+    Depois de importar, não use mais a versão antiga.
+ d) Requisitos: Windows 10 ou 11 (64 bits). A janela usa o
+    "Microsoft Edge WebView2", que já vem no Windows 11 e no Windows 10
+    atualizado. Se faltar, o instalador avisa e o programa abre no
+    Microsoft Edge enquanto isso.
+
+
+2) USO NO DIA A DIA
+-------------------
+ - Abra pelo atalho "Rei da Tilápia". O programa já inicia sozinho
+   quando o Windows liga (pode desligar isso no ícone ao lado do relógio
+   > "Iniciar junto com o Windows").
+ - Fechar a janela (X) NÃO desliga o sistema: ele continua funcionando
+   para os celulares, pedidos online e câmeras. Para abrir de novo,
+   clique no ícone ao lado do relógio (ou no atalho).
+ - Para desligar de verdade: ícone ao lado do relógio > "Sair".
+ - Endereço para os celulares: ícone ao lado do relógio >
+   "Celulares (Wi-Fi): 192.168.x.x:8080", ou menu Sistema e backup.
+
+ PRIMEIRO ACESSO
+   Usuário: admin
+   Senha:   admin123
+   O sistema vai pedir para você criar uma senha nova.
+
+ PRIMEIROS PASSOS DO ADMINISTRADOR
+   1. Produtos e estoque: edite/exclua os produtos de EXEMPLO e cadastre
+      o seu cardápio (nome, categoria, preço, custo e quantidade).
+      - "Controlar estoque": desmarque para itens sem contagem.
+      - "Estoque mínimo": o sistema avisa quando chegar nesse número.
+   2. Usuários: cadastre cada funcionário com perfil "Funcionário".
+      Informe uma senha provisória; no 1º acesso ele cria a dele.
+      Para bloquear alguém, edite e desmarque "Usuário ativo".
+
+
+3) O QUE CADA PERFIL ACESSA
+---------------------------
+ FUNCIONÁRIO (não vê nenhum valor em dinheiro)
+   - Mesas: quais estão ocupadas, há quanto tempo e o que foi pedido.
+   - Novo pedido: escolhe a mesa (ou Balcão / viagem) e envia.
+   - Dar baixa: marca o pedido como entregue.
+   - Cancelar com justificativa (somente antes da entrega).
+   - Pedido errado: informa; o administrador confirma.
+   - Pedidos do cardápio: confirma, acompanha e dá baixa.
+   - Cardápio / QR Code: mostra ao cliente.
+   - NÃO fecha mesa, não recebe pagamento, não dá desconto nem brinde.
+
+ ADMINISTRADOR (acessa tudo)
+   - Mesas com valores, imprimir a conta, fechar a mesa informando a
+     forma de pagamento, histórico de tempo e gasto por mesa.
+   - Vendas, cancelamentos (com quem cancelou e por quê), descartes,
+     produtos e estoque, financeiro, usuários, cardápio online,
+     câmeras, impressora e backup.
+
+
+3-A) MESAS E CONTAS (novo na v3.3)
+----------------------------------
+   1. No primeiro pedido, a mesa fica OCUPADA e começa a contar o tempo.
+   2. Novos pedidos da mesma mesa entram na mesma conta.
+   3. Pedidos feitos pelo QR Code aparecem em vermelho na mesa; depois
+      de confirmados em "Pedidos do cardápio", entram na conta.
+   4. Para encerrar (administrador): toque na mesa > "Imprimir conta" >
+      "Fechar mesa" > escolha como o cliente pagou. A mesa fica livre.
+   5. A quantidade de mesas é definida em "Cardápio online".
+   Observação: a conta é paga com uma única forma de pagamento. Para
+   pagamento dividido, use "Outro" e anote a divisão.
+
+
+4) APP NO CELULAR (ANDROID)
+---------------------------
+ OPÇÃO A - usar pelo navegador (imediato, sem instalar nada)
+   No celular conectado ao Wi-Fi do restaurante, abra o Chrome e digite
+   o endereço do sistema (ícone ao lado do relógio > Celulares), ex.:
+   http://192.168.0.10:8080
+   Depois toque nos 3 pontinhos > "Adicionar à tela inicial".
+   Pronto: fica um ícone igual a um aplicativo.
+
+ OPÇÃO B - gerar o APK (instalador do app)
+   O projeto do app está na pasta  android.
+   Jeito 1 - Android Studio (gratuito, no computador):
+     1. Instale: https://developer.android.com/studio
+     2. Abra o Android Studio > Open > selecione a pasta "android".
+     3. Aguarde a preparação e clique em
+        Build > Build App Bundle(s) / APK(s) > Build APK(s).
+     4. O arquivo fica em android\app\build\outputs\apk\debug\app-debug.apk
+   Jeito 2 - GitHub (sem instalar nada):
+     1. Crie um repositório no GitHub e envie o conteúdo da pasta "android".
+     2. Vá na aba "Actions" > "Gerar APK" > "Run workflow".
+     3. Ao terminar, baixe o APK em "Artifacts".
+   Instalação no celular: envie o .apk pelo WhatsApp/cabo, abra e permita
+   "instalar de fontes desconhecidas". Ao abrir o app, digite o endereço
+   do sistema (ícone ao lado do relógio > Celulares, ex.: 192.168.0.10:8080).
+
+ DICA IMPORTANTE: o endereço do computador pode mudar quando o roteador
+ reinicia. Para não mudar, peça a quem cuida da internet para
+ "reservar o IP" (IP fixo) do computador do caixa no roteador.
+ Se mudar, no app toque em "Alterar endereço do computador" na tela de login.
+
+
+5) BACKUP (CÓPIA DE SEGURANÇA)
+------------------------------
+ - Automático: 1 cópia por dia na pasta "backups" (últimos 30 dias).
+   Ícone ao lado do relógio > "Abrir pasta de dados e backups".
+ - Manual: Sistema e backup > "Baixar cópia de segurança agora".
+   Guarde semanalmente em pendrive ou Google Drive.
+ - Restaurar: ícone ao lado do relógio > Sair; renomeie o backup para
+   rei_da_tilapia.db e coloque na pasta de dados (substituindo o atual);
+   abra o programa de novo.
+ - As FOTOS e VÍDEOS ficam na pasta  midias  (dentro da pasta de dados) e não entram no
+   arquivo de backup: copie essa pasta também de vez em quando.
+ - Trocar de computador: instale o programa no novo PC, copie a pasta
+   "dados" do antigo para um pendrive e use "Importar dados da versão
+   anterior…" apontando para ela.
+
+
+6) DESINSTALAR / ATUALIZAR
+--------------------------
+ - Atualizar: rode o instalador da versão nova por cima. Os dados são
+   mantidos.
+ - Desinstalar: Configurações do Windows > Aplicativos > Rei da Tilápia.
+   O desinstalador pergunta se deve apagar também os dados (o padrão é
+   MANTER, para não perder nada).
+
+
+PROBLEMAS COMUNS
+----------------
+ * "A porta 8080 está sendo usada": a versão antiga (janela preta) está
+   aberta. Feche-a e abra o programa de novo.
+ * Celular não conecta: confira se está no MESMO Wi-Fi e se o ícone do
+   Rei da Tilápia está ao lado do relógio (sistema ligado). Se o Windows
+   perguntou sobre o Firewall, escolha "Permitir" em redes privadas.
+ * A janela não abre / abre no navegador Edge: instale o "WebView2
+   Runtime" da Microsoft (o instalador oferece o link).
+ * Algo deu errado: ícone ao lado do relógio > "Ver registro de erros"
+   e envie o arquivo para quem dá suporte.
+ * Esqueci a senha do admin: outro administrador pode redefinir em
+   Usuários. (Recomenda-se ter 2 administradores cadastrados.)
+
+=====================================================================
+7) CARDÁPIO DIGITAL E PEDIDOS ONLINE (novo)
+=====================================================================
+
+ CADASTRAR FOTOS E VÍDEOS
+   Produtos e estoque > Editar > "Adicionar fotos/vídeos".
+   - Até 10 arquivos por produto. Fotos JPG/PNG/WEBP (até 10 MB),
+     vídeos MP4 (até 80 MB). Dá para enviar vários de uma vez.
+   - O primeiro é a capa ("Usar como capa" troca).
+   - Preencha a "Descrição para o cliente" e marque "Destaque da casa"
+     nos pratos que quer mostrar no topo.
+   - Desmarque "Mostrar no cardápio online" para itens só de balcão.
+   - iPhone: se a foto não enviar, use Ajustes > Câmera > Formatos >
+     "Mais compatível". Vídeos curtos (10 a 30 s) carregam mais rápido.
+   Tudo o que você salva aparece NA HORA no cardápio dos clientes.
+
+ CONFIGURAR (menu "Cardápio online")
+   - Escolha o que aceitar: pedido na mesa, retirada, delivery.
+   - Taxa de entrega, pedido mínimo, tempo estimado, nº de mesas.
+   - WhatsApp, endereço, horário, chave PIX e um aviso no topo.
+   - "Pausar pedidos": o cliente continua vendo o cardápio, mas não
+     consegue pedir (use ao fechar a cozinha).
+
+ QR CODE DAS MESAS
+   "Imprimir QR das mesas" gera um cartão por mesa. O cliente aponta a
+   câmera, o pedido já chega com o número da mesa, sem garçom.
+   IMPORTANTE: imprima os QR codes DEPOIS de ativar o endereço fixo na
+   internet (abaixo). Assim funcionam no 4G/5G do cliente e nunca mudam.
+
+ RECEBER OS PEDIDOS (tela "Pedidos online")
+   - Deixe essa tela aberta no computador do caixa (e/ou no celular de
+     quem atende). Toca um alarme e aparece um número vermelho quando
+     chega pedido; o alarme repete a cada 30 s enquanto houver pedido
+     aguardando. Clique uma vez na página para liberar o som.
+   - Fluxo: Confirmar pedido > Iniciar preparo > Pronto >
+     (Saiu para entrega) > Entregue/Retirado/Servido.
+   - Ao CONFIRMAR, o pedido vira venda automaticamente: baixa o estoque
+     e entra no financeiro (com a taxa de entrega), em nome de quem
+     confirmou. No financeiro aparece a "origem" (balcão, app-mesa,
+     app-retirada, app-delivery).
+   - Enquanto o pedido não é confirmado, os itens ficam RESERVADOS
+     (não podem ser vendidos no balcão).
+   - Recusar: informe o motivo, o cliente vê na tela dele.
+     Pedido já confirmado só o administrador pode cancelar.
+   - O cliente acompanha a situação em tempo real no celular e, se
+     escolheu PIX, vê a chave PIX para pagar. O pagamento é conferido
+     por vocês (na entrega, retirada ou no caixa).
+
+ ACESSO PELA INTERNET (clientes fora do restaurante)
+   O sistema usa a Cloudflare (gratuita) para criar um endereço seguro
+   (https) que aponta para o computador do caixa. O computador precisa
+   ficar ligado, com o sistema aberto e com internet.
+
+   Opção A - Link rápido (teste, sem cadastro)
+     Cardápio online > Acesso pela internet > "Link rápido" > Aplicar.
+     Em alguns segundos aparece o endereço (…trycloudflare.com).
+     Atenção: ele MUDA toda vez que o sistema é reiniciado.
+
+   Opção B - Endereço fixo (recomendado para divulgar e imprimir)
+     1. Registre um domínio (ex.: reidatilapia.com.br em registro.br,
+        cerca de R$ 40/ano).
+     2. Crie conta grátis em cloudflare.com e adicione o domínio
+        (siga as instruções para trocar os "servidores DNS" no
+        registro.br).
+     3. No painel da Cloudflare: Zero Trust > Networks > Tunnels >
+        Create a tunnel > Cloudflared. Dê um nome e COPIE O TOKEN
+        (o texto longo que aparece no comando de instalação, depois
+        de "--token").
+     4. Na mesma tela, em "Public Hostname", crie por exemplo
+        pedidos.reidatilapia.com.br apontando para:
+        Type HTTP  -  URL  localhost:8080
+     5. No sistema: Cardápio online > "Endereço fixo", informe
+        https://pedidos.reidatilapia.com.br e cole o token > Aplicar.
+     Na 1ª ativação o sistema baixa sozinho o conector (cloudflared).
+     Depois disso ele reconecta automaticamente sempre que o sistema
+     for aberto.
+
+   SEGURANÇA: pela internet só ficam acessíveis o cardápio e os
+   pedidos. A área da equipe (vendas, financeiro etc.) continua só no
+   Wi-Fi do restaurante, a menos que você marque "Permitir que a equipe
+   entre no sistema pela internet". Há limite de tentativas de senha e
+   de pedidos por pessoa para evitar abusos.
+
+ DIVULGAR
+   Use "Copiar link" / "Enviar pelo WhatsApp" / "Imprimir cartaz com
+   QR". Coloque o link na bio do Instagram e no status do WhatsApp.
+   No celular, o cliente pode tocar em "Adicionar à tela inicial" e o
+   cardápio fica como um aplicativo com o logo do Rei da Tilápia.
+
+ LIMITES DESTA VERSÃO
+   - Pagamento online com cartão (dentro do cardápio) não está incluso:
+     o cliente paga na entrega/retirada/caixa ou por PIX com a chave.
+   - Não há cálculo de taxa por bairro/distância (taxa única).
+   - Se o computador do caixa desligar ou cair a internet, o cardápio
+     fica fora do ar até voltar.
+
+
+=====================================================================
+8) AUDITORIA POR CÂMERAS COM IA (novo, só administrador)
+=====================================================================
+
+ O QUE FAZ
+   As câmeras do DVR/NVR vigiam a saída da cozinha e do bar. Quando há
+   movimento na "área de saída", o sistema tira 3 fotos (antes, durante
+   e depois) e a IA identifica quais itens do SEU cardápio saíram.
+   Depois compara com o que foi lançado nas vendas e aponta:
+   - "Saiu mais do que vendeu": a câmera viu mais unidades do que foi
+     registrado (possível item sem lançamento, cortesia não lançada ou
+     erro da IA -> confira as fotos);
+   - vendas CANCELADAS em que a câmera viu o item sair;
+   - horários em que as câmeras estavam fora do ar.
+
+ COMO FUNCIONA A IA (híbrida)
+   - IA LOCAL (no computador, sem custo): detecta movimento só dentro
+     da área que você desenhar. Opcionalmente, um detector de objetos
+     descarta movimentos sem comida/bebida (ex.: só uma pessoa passando).
+   - IA NA NUVEM (Claude, da Anthropic): recebe as 3 fotos + a lista de
+     produtos e responde quais itens e quantos saíram. É paga por uso.
+
+ PASSO A PASSO
+   1. Abra Auditoria IA e clique em "Instalar agora" (componente de
+      câmeras, download único de ~55 MB feito pelo próprio programa). (Opcional, para técnicos: o detector de objetos local é um
+      arquivo "yolov8n.onnx" colocado em  dados\ia\modelos ; sem ele
+      tudo funciona, só gasta um pouco mais de IA.)
+   2. Crie a chave da API: acesse console.anthropic.com, crie a conta,
+      adicione créditos (Billing) e gere uma chave em "API Keys"
+      (começa com sk-ant-). Pagamento em dólar, com cartão.
+   3. No sistema: Auditoria IA > Configurações > cole a chave, escolha
+      o modelo (Haiku 4.5 é o mais barato) e defina o limite diário.
+   4. Auditoria IA > Câmeras > Adicionar câmera:
+      - Marca (Intelbras/Dahua ou Hikvision), IP do DVR, porta RTSP
+        (geralmente 554), canal da câmera, usuário e senha do DVR.
+      - "Testar conexão e desenhar área": arraste um retângulo em volta
+        do passa-pratos / balcão por onde os pedidos saem.
+      - Escolha se ela vigia a cozinha, o bar ou os dois.
+   5. Em Produtos, confira o campo "Sai por" (Cozinha / Bar / Não
+      conferir). Bebidas vêm como Bar. Descrições boas ajudam a IA.
+   6. Ligue a auditoria (Configurações > "Auditoria por câmeras ligada").
+   7. Use "Testar a IA com uma foto" para ver se ela reconhece seus
+      pratos antes de confiar nos números.
+
+   Dica sobre o DVR: o RTSP precisa estar habilitado (Intelbras: menu
+   Rede > Conexão/RTSP; Hikvision: Configuração > Rede > Avançado >
+   Protocolo de Integração). Use um usuário só de visualização.
+
+ PRECISÃO - LEIA COM ATENÇÃO
+   - Câmera de visão geral da cozinha tem precisão LIMITADA: pratos
+     pequenos, escondidos por pessoas ou com pouca luz podem não ser
+     reconhecidos, e pratos parecidos podem ser confundidos.
+   - O ideal é uma câmera (pode ser simples, 1080p) ACIMA do passa-pratos
+     e outra acima do balcão do bar, olhando para baixo. Isso melhora
+     muito o resultado.
+   - A IA é uma ferramenta de ALERTA, não uma prova. Sempre confira as
+     fotos antes de tomar qualquer atitude com funcionários.
+   - A venda costuma ser lançada no fechamento da conta, horas depois de
+     o prato sair: compare pelo dia ou turno, não pela hora exata.
+   - Itens com confiança baixa ou não identificados ficam em "Revisar"
+     e só contam depois que você confirma.
+
+ REVISAR
+   Auditoria IA > Revisar: veja as fotos, clique em Confirmar,
+   Descartar ou Corrigir (produto/quantidade). No detalhe do movimento
+   dá para adicionar um item que a IA deixou passar.
+
+ GRAVAÇÕES DO DVR
+   Para conferir um dia que já passou: exporte o trecho do DVR em MP4
+   ou AVI (o formato .dav da Intelbras pode não abrir; escolha MP4/AVI
+   na exportação), vá em Câmeras > "Analisar uma gravação", escolha a
+   câmera, informe a data/hora de início e envie. A análise roda em
+   segundo plano e soma na conferência daquele dia.
+
+ CUSTOS (estimativa)
+   Cada movimento analisado envia 3 fotos (~3.400 tokens). Com o
+   Claude Haiku 4.5 (US$ 1 por milhão de tokens de entrada e US$ 5 de
+   saída, preços da Anthropic em set/2026) fica em torno de US$ 0,004
+   por movimento, ou seja, cerca de US$ 0,40 a cada 100 movimentos.
+   Um dia movimentado com 300 análises custa ~US$ 1,20 (o valor em
+   reais depende da cotação, que você informa nas Configurações).
+   Para controlar o gasto:
+   - defina o "Limite de análises por dia" (padrão 400);
+   - aumente o "Intervalo mínimo entre análises" (padrão 10 s): os
+     movimentos próximos são juntados numa análise só;
+   - desenhe a área de saída bem justa;
+   - instale a IA local (descarta movimentos sem comida).
+   Acompanhe o gasto em Configurações e na Conferência.
+
+ COMPUTADOR
+   Windows 10/11 edição "N" precisa do "Media Feature Pack" (gratuito,
+   da Microsoft) para o componente de câmeras funcionar.
+   Cada câmera usa processamento contínuo. Um PC com Core i5 e 8 GB
+   roda bem 2 a 4 câmeras. Se ficar lento, use a qualidade "Extra".
+
+ PRIVACIDADE (LGPD)
+   - As imagens mostram funcionários: informe a equipe por escrito
+     (ex.: aditivo ao contrato ou comunicado assinado) que as câmeras
+     também são usadas para conferência da produção, e mantenha avisos
+     de "ambiente monitorado".
+   - As fotos ficam em  dados\ia\fotos  e são apagadas sozinhas
+     depois do prazo configurado (padrão 30 dias). Gravações enviadas
+     são apagadas após 7 dias.
+   - As fotos são enviadas à Anthropic apenas para a análise, pela
+     conexão segura (https). Não use câmeras de banheiro/vestiário.
+   - Na dúvida sobre o uso das imagens em advertências ou demissões,
+     consulte seu advogado/contador.
+
+
+=====================================================================
+9) PEDIDOS DE BRINDE (novo na v3.2)
+=====================================================================
+
+ PARA QUE SERVE
+   Para registrar o que a casa oferece sem cobrar (cortesia ao cliente,
+   aniversário, parceiro, degustação) SEM perder o controle: o item sai
+   do estoque e o custo dele entra no financeiro. Antes, o jeito era
+   "vender por R$ 0", que não deixava rastro.
+
+ COMO LANÇAR (tela "Nova venda", administrador e funcionário)
+   1. Monte o pedido normalmente, tocando nos produtos.
+   2. Em cada item do pedido, toque em "🎁 Brinde":
+      - marca todas as unidades do item como brinde;
+      - para brinde de só PARTE das unidades (ex.: 3 porções, 1 de
+        brinde), use os botões − e + ao lado do "🎁".
+   3. Para dar o pedido INTEIRO de brinde, toque em "🎁 Tudo brinde"
+      (no alto do pedido). Para voltar a cobrar: "Cobrar pedido".
+   4. Preencha "Brinde para quem / motivo" (obrigatório). Ex.: "Cortesia
+      ao cliente João", "Aniversário da Maria".
+   5. Se ainda sobrar item cobrado, escolha a forma de pagamento como
+      sempre. Se o pedido for todo brinde, não há pagamento: o botão vira
+      "Registrar brinde" e a venda fica com pagamento "Brinde".
+
+ O QUE O SISTEMA FAZ
+   - Brinde NÃO entra no faturamento (vale R$ 0 na venda).
+   - O estoque baixa normalmente, e o CUSTO do brinde entra no CMV, então
+     o lucro e o resultado refletem o que a casa realmente gastou.
+   - Desconto não se aplica a pedido todo de brinde.
+   - Cancelar uma venda com brinde devolve o estoque, como qualquer venda.
+   - A comanda impressa mostra "BRINDE" no item e o motivo.
+   - A câmera (Auditoria IA) passa a enxergar o brinde como item lançado,
+     então a cortesia lançada não gera mais alerta de "saiu mais do que
+     vendeu".
+
+ ONDE VER (administrador)
+   - Vendas do dia / Vendas: itens de brinde aparecem com 🎁 e o motivo.
+   - Financeiro: linha "🎁 Brindes" na apuração (unidades, valor de
+     tabela e custo) e a lista "Brindes do período" com data, motivo,
+     quem lançou, quantidade e custo.
+   - Exportações para Excel (CSV) ganharam as colunas "Brinde" e
+     "Brinde para/motivo" e as linhas de brindes na apuração.
+   - O ticket médio ignora os pedidos todo de brinde.
+
+ SEUS DADOS ESTÃO SEGUROS NA ATUALIZAÇÃO
+   - Rode o instalador da v3.2 por cima da versão atual: produtos,
+     vendas, usuários, fotos, câmeras e configurações ficam como estão
+     (ficam em C:\Users\<usuário>\AppData\Local\ReiDaTilapia\dados, fora da
+     pasta do programa).
+   - Na primeira abertura da v3.2, o sistema só ACRESCENTA os campos de
+     brinde ao banco; nada é apagado nem alterado nas vendas antigas.
+   - Antes disso, ele guarda uma cópia do banco como
+     "antes_dos_brindes.db" na pasta de backups. Se algo der errado, dá
+     para voltar à versão anterior com essa cópia.
+   - Faça também um backup manual (Sistema e backup) antes de atualizar.
+
+10) IMPRESSORA DE COMANDAS - BEMATECH MP-4200 TH (novo na v3.3)
+---------------------------------------------------------------
+
+ LIGAR (uma vez só, no computador do caixa)
+   1. Ligue a impressora no cabo USB e na energia, com a bobina.
+   2. Instale o driver da MP-4200 TH (site da Elgin/Bematech) e confira
+      se ela aparece em Configurações do Windows > Impressoras.
+   3. No sistema: Sistema e backup > "Impressora de comandas".
+      Em "Automática" o sistema acha a Bematech sozinho; se não achar,
+      escolha o nome dela na lista.
+   4. Clique em "Salvar e imprimir teste".
+
+ SE O TESTE NÃO SAIR CERTO
+   - Nada sai: confira papel, tampa, cabo e se a página de teste do
+     Windows imprime. Troque o "Modo" e teste de novo.
+   - Linhas quebradas: escolha "42 colunas".
+   - Sem acentos: é normal no modo "Direto". Use "Pelo driver do
+     Windows" se quiser acentos.
+
+ NO DIA A DIA
+   - A comanda sai sozinha ao registrar a venda e ao confirmar um pedido
+     feito pelo cardápio (mesa, retirada ou delivery), com mesa, itens,
+     observações e valor. Vale também para vendas feitas no celular.
+   - "Imprimir" em uma venda ou pedido repete a comanda.
+   - Se a impressora falhar, a venda é registrada do mesmo jeito e
+     aparece um aviso na tela.
+   - A comanda não é documento fiscal.
+
+
+11) PEDIDO INCLUÍDO ERRADO E DESCARTES (novo na v3.3)
+-----------------------------------------------------
+
+ PARA QUE SERVE
+   Quando algo é lançado errado, você fica sabendo O QUE SERÁ DESCARTADO,
+   quanto custou, quem informou e por quê.
+
+ COMO INFORMAR (funcionário ou administrador)
+   1. Em "Vendas do dia" (ou "Vendas", ou no pedido online já confirmado),
+      toque em "Pedido errado". Logo após registrar a venda também há o
+      botão "Incluí errado".
+   2. Marque a quantidade errada de cada item (botão +) ou toque em
+      "Pedido inteiro errado".
+   3. Para cada item escolha:
+        - Descartar: já foi preparado/aberto e vai para o lixo. NÃO volta
+          ao estoque e o custo entra como PERDA no financeiro.
+        - Volta ao estoque: não foi usado.
+   4. Escreva o motivo e envie.
+
+ CONFIRMAÇÃO
+   - Lançado pelo FUNCIONÁRIO: fica "Aguardando confirmação". A venda e o
+     estoque só mudam quando o administrador confirmar. O administrador é
+     avisado (som e número vermelho no menu), pode trocar o destino de
+     cada item, confirmar ou recusar.
+   - Lançado pelo ADMINISTRADOR: vale na hora.
+   - Ao confirmar, os itens saem da venda e o total é corrigido. Se nada
+     sobrar, a venda fica cancelada. Confira o troco / valor já pago.
+
+ ONDE ACOMPANHAR
+   - Menu "Pedidos errados / descartes": quadro "O que será descartado"
+     (aguardando e já descartado), histórico, impressão do aviso para a
+     cozinha e exportação para Excel (CSV).
+   - Financeiro: linha "Perdas com descarte", já descontada do resultado.
+
+ ATENÇÃO
+   "Cancelar venda" continua devolvendo TUDO ao estoque. Se algo vai para
+   o lixo, use "Pedido errado".
+
+
+12) VERSÃO NO NAVEGADOR (GITHUB PAGES)
+--------------------------------------
+   O sistema também abre como página na internet (veja o arquivo
+   README.md). Nessa versão:
+   - os dados ficam somente no navegador daquele aparelho;
+   - celulares e outros computadores NÃO compartilham as vendas, e pedidos
+     do cardápio não chegam ao caixa de outro aparelho;
+   - não há auditoria por câmeras nem acesso pela internet (túnel);
+   - baixe a cópia de segurança com frequência (Sistema e backup).
+   Para o dia a dia do restaurante com vários aparelhos, use o programa
+   instalado no computador do caixa.
