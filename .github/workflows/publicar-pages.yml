@@ -35,8 +35,14 @@ jobs:
           gradle-version: 8.14.3
       - name: Gerar o app Android
         working-directory: android
+        continue-on-error: true   # um problema no app não impede a publicação do site
         run: |
-          gradle assembleDebug
+          set -o pipefail
+          gradle assembleDebug 2>&1 | tee /tmp/gradle.log || {
+            resumo=$( (grep -E "error:|^e: " /tmp/gradle.log; sed -n '/What went wrong/,/\* Try/p' /tmp/gradle.log) | head -40 )
+            echo "::error title=App Android::${resumo//$'\n'/%0A}"
+            exit 1
+          }
           mkdir -p ../_site/app
           cp app/build/outputs/apk/debug/app-debug.apk ../_site/app/ReiDaTilapia.apk
       - uses: actions/configure-pages@v5
