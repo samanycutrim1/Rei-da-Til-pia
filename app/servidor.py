@@ -37,7 +37,7 @@ try:
 except ImportError:
     pass
 
-VERSAO = "3.6"
+VERSAO = "3.7"
 PORTA = int(os.environ.get("REI_PORTA", "8080"))
 if getattr(sys, "frozen", False):  # executável gerado pelo PyInstaller
     BASE = os.path.dirname(sys.executable)
@@ -731,8 +731,8 @@ SEM_REVISAO = {"api_login", "api_logout", "api_imprimir", "api_impressora_teste"
 
 
 def rota(metodo, caminho, perfil=None, upload=False, trava=True):
-    """perfil: None = público | 'logado' | 'pedidos' (admin ou atendente) |
-    'cobranca' (admin ou cobrança) | 'admin'.  upload: False | 'midia' | 'foto_ia' | 'gravacao'.
+    """perfil: None = público | 'logado' | 'pedidos' (lança pedidos: todos menos o "só cobrança") |
+    'cobranca' (recebe e fecha conta: todos menos o "só pedidos") | 'admin'.  upload: False | 'midia' | 'foto_ia' | 'gravacao'.
     trava=False: a rota pode demorar (câmera) e não segura a trava global do banco."""
     partes = caminho.strip("/").split("/")
     if upload is True:
@@ -794,16 +794,23 @@ def api_login(ctx):
     return {"token": token, "usuario": usuario_publico(u)}
 
 
-PERFIS = ("admin", "funcionario", "caixa")  # funcionario = atendente (só pedidos); caixa = só cobrança
+# funcionario = atendente (pedidos e cobrança); pedidos = só pedidos, sem valores; caixa = só cobrança
+PERFIS = ("admin", "funcionario", "pedidos", "caixa")
+# no banco os três últimos são "funcionario"; a coluna funcao diz qual é ('pedidos', o padrão = atendente completo)
+FUNCOES = {"pedidos": "so_pedidos", "caixa": "cobranca"}
 
 
 def perfil_de(u):
-    return "caixa" if u["perfil"] == "funcionario" and u["funcao"] == "cobranca" else u["perfil"]
+    if u["perfil"] != "funcionario":
+        return u["perfil"]
+    return next((p for p, f in FUNCOES.items() if f == u["funcao"]), "funcionario")
 
 
 def perfil_no_banco(perfil):
     """(perfil, funcao) gravados para o perfil escolhido na tela."""
-    return ("funcionario", "cobranca") if perfil == "caixa" else (perfil, "pedidos")
+    if perfil in FUNCOES:
+        return "funcionario", FUNCOES[perfil]
+    return perfil, "pedidos"
 
 
 def usuario_publico(u):
@@ -1291,7 +1298,7 @@ def api_mesas(ctx):
          "total": sum(max(0, x["falta"]) for x in abertas.values())}  # o que ainda há a receber
     if ctx.admin:
         return r
-    if ctx.caixa:  # vê o valor de cada comanda, não a soma do restaurante
+    if ctx.cobra:  # vê o valor de cada comanda, não a soma do restaurante
         r.pop("total")
         return r
     return sem_valores(r)
@@ -1304,7 +1311,7 @@ def api_conta(ctx, id):
     exigir(ctx.admin or c["status"] == "aberta", "Conta já fechada: somente o administrador.", 403)
     r = resumo_conta(ctx.con, c)
     r["pagamento"] = c["pagamento"]
-    r["vendas"] = vendas_com_itens(ctx.con, "v.conta_id=?", [id], ctx.admin or ctx.caixa)
+    r["vendas"] = vendas_com_itens(ctx.con, "v.conta_id=?", [id], ctx.cobra)
     r["trocas"] = linhas(ctx.con.execute(
         """SELECT t.de, t.para, t.data_hora, u.nome usuario FROM trocas_mesa t JOIN usuarios u ON u.id=t.usuario_id
            WHERE t.conta_id=? ORDER BY t.id""", (id,)))
@@ -1318,7 +1325,7 @@ def api_conta(ctx, id):
            WHERE g.conta_id=? ORDER BY g.id""", (id,)))
     if ctx.admin:
         return r
-    return sem_valores(r, CAMPOS_CUSTO) if ctx.caixa else sem_valores(r)
+    return sem_valores(r, CAMPOS_CUSTO) if ctx.cobra else sem_valores(r)
 
 
 @rota("POST", "/api/contas/{id}/fechar", "cobranca")
@@ -1749,8 +1756,9 @@ def api_imprimir(ctx):
     colunas = int(c["imp_colunas"])
     tabela = {"venda": "vendas", "pedido": "pedidos", "erro": "erros_pedido", "conta": "contas"}.get(tipo)
     exigir(tabela, "Tipo de impressão inválido.")
-    if ctx.caixa:
-        exigir(tipo == "conta" and conta_aberta(ctx.con, ident), "A cobrança imprime somente contas abertas.", 403)
+    if ctx.caixa or (tipo == "conta" and not ctx.admin):
+        exigir(ctx.cobra and tipo == "conta" and conta_aberta(ctx.con, ident),
+               "Seu acesso permite imprimir somente a conta de mesas abertas.", 403)
     else:
         exigir(ctx.admin or tipo in ("venda", "pedido"), "Somente o administrador pode imprimir este documento.", 403)
     reg = ctx.con.execute(f"SELECT * FROM {tabela} WHERE id=?", (ident,)).fetchone()
@@ -3704,14 +3712,15 @@ class Handler(BaseHTTPRequestHandler):
                 ctx.usuario = self._autenticar(ctx.con, ctx.token)
                 ctx.admin = bool(ctx.usuario and ctx.usuario["perfil"] == "admin")
                 ctx.caixa = bool(ctx.usuario and perfil_de(ctx.usuario) == "caixa")
+                ctx.cobra = bool(ctx.usuario and perfil_de(ctx.usuario) != "pedidos")  # vê contas e recebe
                 if perfil and not ctx.usuario:
                     raise ErroApi(401, "Sua sessão expirou. Entre novamente.")
                 if perfil == "admin" and not ctx.admin:
                     raise ErroApi(403, "Acesso permitido somente ao administrador.")
                 if perfil == "pedidos" and ctx.caixa:
                     raise ErroApi(403, "Seu acesso é só para cobrança: não lança nem altera pedidos.")
-                if perfil == "cobranca" and not (ctx.admin or ctx.caixa):
-                    raise ErroApi(403, "Somente a cobrança ou o administrador fecham a conta.")
+                if perfil == "cobranca" and not ctx.cobra:
+                    raise ErroApi(403, "Seu acesso é só para pedidos: não recebe pagamento nem fecha mesa.")
                 if (perfil and ctx.usuario["trocar_senha"]
                         and fn not in (api_minha_senha, api_eu, api_logout)):
                     raise ErroApi(428, "Troque sua senha antes de continuar.")

@@ -1,6 +1,6 @@
 =====================================================================
    REI DA TILÁPIA - BAR E GASTRONOMIA
-   Sistema de Gestão v3.6: Vendas, Estoque, Financeiro,
+   Sistema de Gestão v3.7: Vendas, Estoque, Financeiro,
    Cardápio Digital, Pedidos Online e Auditoria por Câmeras (IA)
 =====================================================================
 
@@ -67,15 +67,15 @@ Os dados ficam em:  C:\Users\<seu usuário>\AppData\Local\ReiDaTilapia\dados
       o seu cardápio (nome, categoria, preço, custo e quantidade).
       - "Controlar estoque": desmarque para itens sem contagem.
       - "Estoque mínimo": o sistema avisa quando chegar nesse número.
-   2. Usuários: cadastre cada pessoa com o perfil "Atendente (pedidos)"
-      ou "Cobrança". Informe uma senha provisória; no 1º acesso a pessoa
-      cria a própria.
+   2. Usuários: cadastre cada pessoa com o perfil "Atendente (pedidos e
+      cobrança)", "Só pedidos" ou "Só cobrança". Informe uma senha
+      provisória; no 1º acesso a pessoa cria a própria.
       Para bloquear alguém, edite e desmarque "Usuário ativo".
 
 
 3) O QUE CADA PERFIL ACESSA
 ---------------------------
- ATENDENTE (não vê nenhum valor em dinheiro)
+ ATENDENTE (pedidos e cobrança)
    - Mesas: quais estão ocupadas, há quanto tempo e o que foi pedido.
    - Coloca o nome do cliente na mesa e troca o cliente de mesa.
    - Novo pedido: escolhe a mesa (ou Balcão / viagem) e envia.
@@ -84,9 +84,15 @@ Os dados ficam em:  C:\Users\<seu usuário>\AppData\Local\ReiDaTilapia\dados
    - Pedido errado: informa; o administrador confirma.
    - Pedidos do cardápio: confirma, acompanha e dá baixa.
    - Cardápio / QR Code: mostra ao cliente.
-   - NÃO fecha mesa, não recebe pagamento, não dá desconto nem brinde.
+   - Cobrança: vê o valor das comandas, imprime a conta, recebe pagamento
+     antecipado, recebe e fecha a mesa.
+   - NÃO dá desconto nem brinde, não desfaz pagamento e não vê vendas do
+     dia, custos, financeiro ou contas já fechadas.
 
- COBRANÇA (só fecha comandas)
+ SÓ PEDIDOS
+   - Faz o atendimento acima, sem ver nenhum valor e sem cobrar.
+
+ SÓ COBRANÇA
    - Mesas: vê o valor de cada comanda aberta.
    - Imprime a conta, recebe, informa a forma de pagamento e fecha a mesa.
    - NÃO faz nem cancela pedidos, não dá desconto, não vê o total do dia,
@@ -107,7 +113,7 @@ Os dados ficam em:  C:\Users\<seu usuário>\AppData\Local\ReiDaTilapia\dados
    2. Novos pedidos da mesma mesa entram na mesma conta.
    3. Pedidos feitos pelo QR Code aparecem em vermelho na mesa; depois
       de confirmados em "Pedidos do cardápio", entram na conta.
-   4. Para encerrar (cobrança ou administrador): toque na mesa >
+   4. Para encerrar (atendente, cobrança ou administrador): toque na mesa >
       "Imprimir conta" > "Fechar mesa" > escolha como o cliente pagou.
       A mesa fica livre. Se algo ainda não foi entregue, a tela avisa.
    5. A quantidade de mesas é definida em "Cardápio online".
@@ -566,11 +572,11 @@ PROBLEMAS COMUNS
      entregue e a impressão automática estiver ligada, sai um aviso.
    - Não junta contas de duas mesas ocupadas.
 
- PAGAMENTO ANTECIPADO (cobrança ou administrador)
+ PAGAMENTO ANTECIPADO (quem pode cobrar)
    - Toque na mesa > "Pagamento antecipado" > informe o valor (todo ou
      parte) e a forma de pagamento > "Registrar pagamento".
    - A mesa CONTINUA ABERTA e aparece em roxo, "PAGO ANTECIPADO" (ou
-     "PAGO EM PARTE"). Os atendentes veem o aviso, sem valores.
+     "PAGO EM PARTE"). O perfil "Só pedidos" vê o aviso, sem valores.
    - Pedidos feitos depois entram como saldo a cobrar.
    - No fechamento o sistema cobra só o que falta. Se estiver tudo pago,
      basta "Liberar mesa". Se sobrou dinheiro (item cancelado), ele

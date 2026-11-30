@@ -133,9 +133,10 @@ function baixar(caminho) {
 const isAdmin = () => S.usuario && S.usuario.perfil === "admin";
 const isCaixa = () => S.usuario && S.usuario.perfil === "caixa"; // só cobrança
 const podePedir = () => !isCaixa();
-const vePrecos = () => isAdmin() || isCaixa(); // valores das comandas (a cobrança não vê o financeiro)
-const PERFIS = { admin: "Administrador", funcionario: "Atendente (pedidos)", caixa: "Cobrança" };
-const nomePerfil = () => (isAdmin() ? "Administrador" : isCaixa() ? "Cobrança" : "Atendente");
+// valores das comandas e cobrança: todos menos o perfil "só pedidos" (o financeiro é só do administrador)
+const vePrecos = () => !!S.usuario && S.usuario.perfil !== "pedidos";
+const PERFIS = { funcionario: "Atendente (pedidos e cobrança)", pedidos: "Só pedidos (sem valores)", caixa: "Só cobrança", admin: "Administrador" };
+const nomePerfil = () => ({ admin: "Administrador", caixa: "Cobrança", pedidos: "Pedidos" }[S.usuario?.perfil] || "Atendente");
 
 const SETORES = { cozinha: { nome: "Cozinha", icone: "🍳" }, bar: { nome: "Bar", icone: "🍺" } };
 const tagSetor = (s) => (SETORES[s] ? `<span class="tag setor-${s}">${SETORES[s].icone} ${SETORES[s].nome}</span>` : "");
@@ -608,6 +609,7 @@ function avisoImpressao(r) {
 
 function imprimirComanda(v) {
   if (S.config.impressora) return imprimirNoCaixa("venda", v.id);
+  const comValores = isAdmin() || isCaixa() || (v.conta && vePrecos());
   let el = $("#impressao");
   if (!el) { el = document.createElement("div"); el.id = "impressao"; document.body.appendChild(el); }
   el.innerHTML = `
@@ -618,11 +620,11 @@ function imprimirComanda(v) {
     ${v.mesa ? `<div>Mesa/Cliente: ${esc(v.mesa)}${v.cliente ? ` · ${esc(v.cliente)}` : ""}</div>` : ""}
     <div>Atendente: ${esc(v.vendedor || "")}</div>
     <div>--------------------------------</div>
-    <table style="width:100%">${v.itens.map((i) => `<tr><td>${i.quantidade}x ${esc(i.nome)}</td><td style="text-align:right">${!vePrecos() ? "" : i.brinde ? "BRINDE" : R(i.quantidade * i.preco_unit)}</td></tr>`).join("")}</table>
+    <table style="width:100%">${v.itens.map((i) => `<tr><td>${i.quantidade}x ${esc(i.nome)}</td><td style="text-align:right">${!comValores ? "" : i.brinde ? "BRINDE" : R(i.quantidade * i.preco_unit)}</td></tr>`).join("")}</table>
     ${v.brinde_motivo ? `<div>Brinde: ${esc(v.brinde_motivo)}</div>` : ""}
     <div>--------------------------------</div>
     ${v.desconto ? `<div>Desconto: ${R(v.desconto)}</div>` : ""}
-    ${vePrecos() ? `<div><b>TOTAL: ${R(v.total)}</b></div>` : ""}
+    ${comValores ? `<div><b>TOTAL: ${R(v.total)}</b></div>` : ""}
     ${v.pagamento === "Brinde" ? "" : `<div>Pagamento: ${esc(v.pagamento)}</div>`}
     <div style="text-align:center;margin-top:8px">Obrigado pela preferência!</div>`;
   if (window.AndroidApp && AndroidApp.imprimir) AndroidApp.imprimir(); else window.print();
@@ -890,7 +892,7 @@ function imprimirConta(id) {
   const c = window._conta;
   const itens = itensJuntos(c);
   const antes = c.status === "aberta" && c.pago ? `Pago antecipado ${R(c.pago)} · ${saldoTxt(c.falta)}` : "";
-  imprimirComanda({ id: `${c.conta_id} (conta)`, total: c.total, mesa: c.rotulo, cliente: c.cliente, pagamento: c.pagamento || antes || "A pagar", itens, data_hora: new Date().toLocaleString("pt-BR") });
+  imprimirComanda({ conta: true, id: `${c.conta_id} (conta)`, total: c.total, mesa: c.rotulo, cliente: c.cliente, pagamento: c.pagamento || antes || "A pagar", itens, data_hora: new Date().toLocaleString("pt-BR") });
 }
 
 function botoesPagamento() {
@@ -1898,7 +1900,7 @@ VIEWS.usuarios = async () => {
   $("#topo-dir").innerHTML = `<button class="btn btn-pri" onclick="modalUsuario()">+ Novo usuário</button>`;
   $("#conteudo").innerHTML = `
   <div class="pilha">
-    <div class="aviso"><b>Atendentes</b> fazem pedidos, colocam o nome do cliente, trocam de mesa, dão baixa (entregue), cancelam com justificativa antes da entrega, informam pedido errado e mostram o cardápio. Não veem nenhum valor.<br><b>Cobrança</b> vê as mesas e o valor de cada comanda, imprime a conta, recebe pagamento antecipado, recebe e fecha a mesa. Não faz pedidos e não vê o financeiro.<br><b>Administradores</b> acessam tudo.</div>
+    <div class="aviso"><b>Atendente</b>: faz pedidos, coloca o nome do cliente, troca de mesa, dá baixa, cancela com justificativa antes da entrega, vê o valor das comandas, recebe (também antecipado) e fecha a mesa.<br><b>Só pedidos</b>: o mesmo atendimento, sem ver valores e sem cobrar.<br><b>Só cobrança</b>: vê as comandas, recebe e fecha a mesa; não faz pedidos.<br>Nenhum deles vê o financeiro. <b>Administradores</b> acessam tudo.</div>
     <div class="card"><div class="tabela-wrap"><table>
       <thead><tr><th>Nome</th><th>Usuário (login)</th><th>Perfil</th><th>Situação</th><th>Cadastrado em</th><th></th></tr></thead>
       <tbody>${us.map((u) => `<tr class="${u.ativo ? "" : "inativo"}">
@@ -1920,7 +1922,7 @@ function modalUsuario(id) {
     <div class="grid2">
       <label class="campo">Usuário (login)<input class="inp" id="u-login" value="${esc(u.login)}" ${id ? "disabled" : ""} autocapitalize="none" placeholder="ex.: maria"></label>
       <label class="campo">Perfil<select class="inp" id="u-perfil">
-        ${["funcionario", "caixa", "admin"].map((k) => `<option value="${k}" ${u.perfil === k ? "selected" : ""}>${PERFIS[k]}</option>`).join("")}</select></label>
+        ${Object.keys(PERFIS).map((k) => `<option value="${k}" ${u.perfil === k ? "selected" : ""}>${PERFIS[k]}</option>`).join("")}</select></label>
     </div>
     <label class="campo">${id ? "Redefinir senha (deixe em branco para manter)" : "Senha provisória (mín. 6 caracteres)"}<input class="inp" id="u-senha" type="text" autocomplete="off"></label>
     <div class="muted small" style="margin-top:-6px">A pessoa deverá criar a própria senha no primeiro acesso.</div>

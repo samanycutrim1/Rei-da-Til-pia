@@ -1,16 +1,17 @@
-# Rei da Tilápia · Sistema de Gestão (v3.6)
+# Rei da Tilápia · Sistema de Gestão (v3.7)
 
 **Mesas e contas**, pedidos, impressão de comandas (Bematech MP-4200 TH), **pedido incluído errado / descartes**, estoque, financeiro, cardápio digital com QR Code, pedidos online e auditoria por câmeras.
 
-- **Atendente:** faz pedidos, põe o nome do cliente na mesa, troca de mesa, dá baixa, cancela com justificativa e mostra o cardápio. Não vê valores.
-- **Cobrança:** vê o valor de cada comanda (itens juntos), imprime a conta, recebe pagamento antecipado sem liberar a mesa, recebe e fecha. Não faz pedidos nem vê o financeiro.
+- **Atendente:** faz pedidos, põe o nome do cliente na mesa, troca de mesa, dá baixa, cancela com justificativa, imprime a conta, recebe (também antecipado) e fecha a mesa.
+- **Só pedidos:** o atendimento sem ver valores e sem cobrar.
+- **Só cobrança:** recebe e fecha comandas, sem lançar pedidos. Nenhum desses três vê o financeiro.
 - **Administrador:** vê tudo, incluindo a calculadora de custos e preços.
 
 Os pedidos de **cozinha** e de **bar** saem separados, cada um com a sua comanda e a sua baixa. Para um endereço próprio, veja `Como ligar o dominio.txt`.
 
 ## Baixar o programa para Windows
 
-**[Baixar ReiDaTilapia_Instalador_v3.6.exe](download/ReiDaTilapia_Instalador_v3.6.exe)** (na página que abrir, use o botão de download). Instale no computador do caixa. O projeto do app Android está na pasta `android/`.
+**[Baixar ReiDaTilapia_Instalador_v3.7.exe](download/ReiDaTilapia_Instalador_v3.7.exe)** (na página que abrir, use o botão de download). Instale no computador do caixa. O projeto do app Android está na pasta `android/`.
 
 | Versão | Onde roda | Dados | Vários aparelhos | Câmeras / pedidos pela internet |
 |---|---|---|---|---|
@@ -26,7 +27,7 @@ Os pedidos de **cozinha** e de **bar** saem separados, cada um com a sua comanda
    ```
    git init -b main
    git add .
-   git commit -m "Rei da Tilapia v3.6"
+   git commit -m "Rei da Tilapia v3.7"
    git remote add origin https://github.com/SEU-USUARIO/SEU-REPOSITORIO.git
    git push -u origin main
    ```
