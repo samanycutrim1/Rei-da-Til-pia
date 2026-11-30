@@ -37,7 +37,7 @@ try:
 except ImportError:
     pass
 
-VERSAO = "3.7"
+VERSAO = "3.8"
 PORTA = int(os.environ.get("REI_PORTA", "8080"))
 if getattr(sys, "frozen", False):  # executável gerado pelo PyInstaller
     BASE = os.path.dirname(sys.executable)
@@ -727,7 +727,8 @@ atexit.register(TUNEL.parar)
 # ------------------------------------------------------------------ rotas ---
 ROTAS = []
 REVISAO = [secrets.token_hex(4), 0]  # muda a cada alteração: as telas abertas percebem e se atualizam
-SEM_REVISAO = {"api_login", "api_logout", "api_imprimir", "api_impressora_teste", "api_app_mostrar"}
+SEM_REVISAO = {"api_login", "api_logout", "api_imprimir", "api_impressora_teste", "api_app_mostrar",
+               "api_atualizacao_instalar"}
 
 
 def rota(metodo, caminho, perfil=None, upload=False, trava=True):
@@ -2514,6 +2515,13 @@ def api_loja_salvar(ctx):
             u = "https://" + u
         exigir(not u or re.fullmatch(r"https?://[A-Za-z0-9.-]+(:\d+)?", u), "Endereço público inválido. Ex.: https://pedidos.reidatilapia.com.br")
         novos["url_publica"] = u
+    if "site_url" in b:  # endereço do site da equipe (GitHub Pages, com ou sem domínio próprio)
+        u = texto(b["site_url"], "o endereço do site", maximo=120)
+        if "://" not in u:
+            u = "https://" + u
+        exigir(re.fullmatch(r"https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(/[A-Za-z0-9._-]+)*/?", u),
+               "Endereço do site inválido. Ex.: https://reidatilapia.com.br")
+        novos["site_url"] = u.rstrip("/") + "/"
     for k, v in novos.items():
         ctx.con.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES (?,?)", (k, v))
     ctx.con.commit()
@@ -3783,7 +3791,140 @@ def ip_local():
         s.close()
 
 
-APP = {"mostrar": None, "desktop": False}
+APP = {"mostrar": None, "desktop": False, "encerrar": None}
+
+
+# ------------------------------------------- atualização dentro do programa ---
+# Endereço fixo no programa: o arquivo de versão só pode indicar um instalador desta mesma pasta.
+ATUALIZACAO_BASE = "https://raw.githubusercontent.com/samanycutrim1/Rei-da-Til-pia/main/download/"
+ATUALIZACAO_MAX = 200 * 1024 * 1024
+
+
+def numero_versao(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def ler_manifesto(bruto):
+    """Confere o atualizacao.json. Qualquer coisa fora do esperado é recusada."""
+    d = json.loads(bruto.decode("utf-8-sig"))
+    versao, arquivo, sha, tamanho = (d.get(k) for k in ("versao", "arquivo", "sha256", "tamanho"))
+    if not (isinstance(versao, str) and re.fullmatch(r"\d{1,3}(\.\d{1,3}){1,2}", versao)
+            and arquivo == f"ReiDaTilapia_Instalador_v{versao}.exe"
+            and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)
+            and type(tamanho) is int and 0 < tamanho <= ATUALIZACAO_MAX):
+        raise ValueError("arquivo de versão inválido")
+    return {"versao": versao, "arquivo": arquivo, "sha256": sha, "tamanho": tamanho,
+            "notas": str(d.get("notas") or "")[:600]}
+
+
+def abrir_instalador(caminho):
+    """O Windows pede a permissão de administrador; se for negada, levanta OSError."""
+    os.startfile(caminho, arguments="/ATUALIZAR")  # noqa: só existe no Windows
+
+
+class Atualizador:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.estado, self.progresso, self.erro = "parado", 0, ""  # parado | baixando | instalando | erro
+        self.info, self.falha_consulta, self.consultado = None, "", 0.0
+
+    def consultar(self, forcar=False):
+        validade = 600 if self.falha_consulta else 3600
+        if not forcar and self.consultado and time.time() - self.consultado < validade:
+            return self.info
+        try:
+            pedido = urllib.request.Request(f"{ATUALIZACAO_BASE}atualizacao.json?t={int(time.time())}",
+                                            headers={"User-Agent": "ReiDaTilapia", "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(pedido, timeout=10) as r:
+                self.info = ler_manifesto(r.read(20_000))
+            self.falha_consulta = ""
+        except Exception as e:
+            print("Atualização:", repr(e))
+            self.falha_consulta = "Não foi possível procurar atualizações. Confira a internet."
+        self.consultado = time.time()
+        return self.info
+
+    def nova(self):
+        i = self.info
+        return i if i and numero_versao(i["versao"]) > numero_versao(VERSAO) else None
+
+    def iniciar(self):
+        with self.lock:
+            exigir(self.estado not in ("baixando", "instalando"), "A atualização já está em andamento.")
+            self.consultar(forcar=True)
+            exigir(not self.falha_consulta, self.falha_consulta)
+            info = self.nova()
+            exigir(info, "O sistema já está na versão mais recente.")
+            self.estado, self.progresso, self.erro = "baixando", 0, ""
+        threading.Thread(target=self._rodar, args=(info,), daemon=True).start()
+
+    def _baixar(self, info):
+        pasta = os.path.join(DADOS, "atualizacoes")
+        os.makedirs(pasta, exist_ok=True)
+        for velho in os.listdir(pasta):
+            _apagar(os.path.join(pasta, velho))
+        destino = os.path.join(pasta, info["arquivo"])
+        parcial, soma, recebido = destino + ".part", hashlib.sha256(), 0
+        pedido = urllib.request.Request(ATUALIZACAO_BASE + info["arquivo"], headers={"User-Agent": "ReiDaTilapia"})
+        with urllib.request.urlopen(pedido, timeout=60) as r, open(parcial, "wb") as f:
+            while True:
+                bloco = r.read(256 * 1024)
+                if not bloco:
+                    break
+                recebido += len(bloco)
+                if recebido > info["tamanho"]:
+                    break
+                soma.update(bloco)
+                f.write(bloco)
+                self.progresso = recebido * 100 // info["tamanho"]
+        if recebido != info["tamanho"] or soma.hexdigest() != info["sha256"]:
+            _apagar(parcial)
+            raise ErroApi(400, "O arquivo baixado veio incompleto ou diferente do publicado. Tente novamente.")
+        os.replace(parcial, destino)
+        return destino
+
+    def _rodar(self, info):
+        try:
+            caminho = self._baixar(info)
+            with LOCK:
+                backup_automatico(atualizar=True)  # cópia dos dados antes de trocar o programa
+            self.estado = "instalando"
+            try:
+                abrir_instalador(caminho)
+            except OSError as e:
+                print("Atualização:", repr(e))
+                raise ErroApi(400, "O Windows não autorizou a instalação. Toque em Atualizar de novo e responda SIM.")
+            time.sleep(1)
+            APP["encerrar"]()  # o instalador espera o programa fechar e abre a versão nova
+        except ErroApi as e:
+            self.estado, self.erro = "erro", e.msg
+        except Exception as e:
+            print("Atualização:", repr(e))
+            self.estado, self.erro = "erro", "Não foi possível baixar a atualização. Confira a internet e tente novamente."
+
+
+ATUALIZADOR = Atualizador()
+
+
+def pode_atualizar(ctx):
+    """Só na tela do computador do caixa: é lá que o Windows pede a autorização."""
+    return bool(APP["desktop"] and APP["encerrar"] and ctx.ip in ("127.0.0.1", "::1") and not ctx.remoto)
+
+
+@rota("GET", "/api/atualizacao", "admin", trava=False)
+def api_atualizacao(ctx):
+    ATUALIZADOR.consultar(forcar=ctx.q.get("forcar") == "1")
+    nova = ATUALIZADOR.nova()
+    return {"atual": VERSAO, "nova": nova["versao"] if nova else "", "notas": nova["notas"] if nova else "",
+            "pode_instalar": pode_atualizar(ctx), "estado": ATUALIZADOR.estado, "progresso": ATUALIZADOR.progresso,
+            "erro": ATUALIZADOR.erro or ATUALIZADOR.falha_consulta}
+
+
+@rota("POST", "/api/atualizacao/instalar", "admin", trava=False)
+def api_atualizacao_instalar(ctx):
+    exigir(pode_atualizar(ctx), "Faça a atualização na tela do computador do caixa, no programa instalado.", 403)
+    ATUALIZADOR.iniciar()
+    return {"ok": True}
 
 
 @rota("POST", "/api/app/mostrar")

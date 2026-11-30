@@ -3,17 +3,18 @@ ManifestDPIAware true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
 
 !define APPNAME "Rei da Tilápia"
 !define APPID "ReiDaTilapia"
 !define EXE "ReiDaTilapia.exe"
-!define VERSION "3.7.0"
+!define VERSION "3.8.0"
 !define WV2 "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}"
 
 Name "${APPNAME}"
 Caption "${APPNAME} - Instalação"
-OutFile "ReiDaTilapia_Instalador_v3.7.exe"
+OutFile "ReiDaTilapia_Instalador_v3.8.exe"
 InstallDir "$PROGRAMFILES64\Rei da Tilapia"
 InstallDirRegKey HKLM "Software\${APPID}" "InstallDir"
 RequestExecutionLevel admin
@@ -40,8 +41,13 @@ VIAddVersionKey /LANG=1046 "LegalCopyright" "Rei da Tilápia"
 
 !define MUI_WELCOMEPAGE_TITLE "Bem-vindo ao ${APPNAME}"
 !define MUI_WELCOMEPAGE_TEXT "Este assistente vai instalar o sistema de gestão do Rei da Tilápia: vendas, estoque, financeiro, cardápio digital, pedidos online e auditoria por câmeras.$\r$\n$\r$\nSe a versão antiga (janela preta) estiver aberta, feche-a antes de continuar.$\r$\n$\r$\nClique em Avançar para continuar."
+; quando o próprio programa chama o instalador (/ATUALIZAR), só aparece a barra de progresso
+Var Atualizando
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PularNaAtualizacao
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PularNaAtualizacao
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PularNaAtualizacao
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Instalação concluída"
@@ -52,6 +58,7 @@ VIAddVersionKey /LANG=1046 "LegalCopyright" "Rei da Tilápia"
 !define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\Manual.txt"
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Ver o manual"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PularNaAtualizacao
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -59,7 +66,31 @@ VIAddVersionKey /LANG=1046 "LegalCopyright" "Rei da Tilápia"
 
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
+Function PularNaAtualizacao
+  ${If} $Atualizando == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
 Function FecharPrograma
+  ${If} $Atualizando == 1
+    ; o programa está se encerrando sozinho: espera até 40 segundos
+    StrCpy $1 0
+    espera:
+    nsExec::ExecToStack 'cmd /c tasklist /NH /FI "IMAGENAME eq ${EXE}" | find /I "${EXE}"'
+    Pop $0
+    Pop $2
+    ${If} $0 != 0
+      Return
+    ${EndIf}
+    Sleep 1000
+    IntOp $1 $1 + 1
+    IntCmp $1 40 0 espera 0
+    ; sem /T: o instalador foi aberto pelo programa e não pode encerrar a si mesmo
+    nsExec::Exec 'taskkill /IM "${EXE}" /F'
+    Sleep 1500
+    Return
+  ${EndIf}
   nsExec::ExecToStack 'cmd /c tasklist /NH /FI "IMAGENAME eq ${EXE}" | find /I "${EXE}"'
   Pop $0
   ${If} $0 == 0
@@ -76,7 +107,20 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+  StrCpy $Atualizando 0
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/ATUALIZAR" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Atualizando 1
+  ${EndIf}
   Call FecharPrograma
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $Atualizando == 1
+    Call AbrirPrograma
+  ${EndIf}
 FunctionEnd
 
 Function AbrirPrograma
@@ -85,6 +129,9 @@ FunctionEnd
 
 Section "Programa ${APPNAME} (obrigatório)" SEC_PROG
   SectionIn RO
+  ${If} $Atualizando == 1
+    SetAutoClose true
+  ${EndIf}
   SetShellVarContext all
   SetOutPath "$INSTDIR"
   RMDir /r "$INSTDIR\_internal"

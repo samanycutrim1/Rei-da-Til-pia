@@ -380,6 +380,8 @@ class Aplicativo:
         SV.APP["desktop"] = True
         manter_computador_acordado()
         SV.APP["mostrar"] = self.mostrar
+        if not sem_interface:
+            SV.APP["encerrar"] = self.encerrar  # usado pela atualização
         print("servidor ligado:", self.info)
         if sem_interface:
             try:

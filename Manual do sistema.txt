@@ -1,6 +1,6 @@
 =====================================================================
    REI DA TILÁPIA - BAR E GASTRONOMIA
-   Sistema de Gestão v3.7: Vendas, Estoque, Financeiro,
+   Sistema de Gestão v3.8: Vendas, Estoque, Financeiro,
    Cardápio Digital, Pedidos Online e Auditoria por Câmeras (IA)
 =====================================================================
 
@@ -170,8 +170,12 @@ Os dados ficam em:  C:\Users\<seu usuário>\AppData\Local\ReiDaTilapia\dados
 
 6) DESINSTALAR / ATUALIZAR
 --------------------------
- - Atualizar: rode o instalador da versão nova por cima. Os dados são
-   mantidos.
+ - Atualizar (a partir da versão 3.8): no programa do computador do
+   caixa, menu Sistema e backup > "Atualizar agora" e responda SIM na
+   janela do Windows. O sistema baixa, instala e abre sozinho. O Painel
+   avisa quando há versão nova. Os dados são mantidos.
+ - Os celulares não precisam de atualização: mostram o que está no caixa.
+ - Se a atualização automática falhar, baixe o instalador e rode por cima.
  - Desinstalar: Configurações do Windows > Aplicativos > Rei da Tilápia.
    O desinstalador pergunta se deve apagar também os dados (o padrão é
    MANTER, para não perder nada).
@@ -597,6 +601,12 @@ PROBLEMAS COMUNS
    - Fica desligado até alguém ligar de novo, mesmo se reiniciar.
    - Para desligar só um tipo (mesa, retirada ou entrega): menu
      "Cardápio online".
+
+ DOMÍNIO PELO GITHUB
+   - Siga o arquivo "Como ligar o dominio.txt".
+   - Quando https://reidatilapia.com.br abrir o site: Sistema e backup >
+     "Endereço do site" > "Usar este endereço". O QR Code passa a usar o
+     domínio.
 
  APP ANDROID E ACESSO PELO LINK
    - Android: abra o link do site no celular e toque em "Baixar o

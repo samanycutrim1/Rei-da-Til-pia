@@ -9,7 +9,7 @@ import sqlite3
 import servidor as S
 
 # recursos que dependem do computador do caixa
-INDISPONIVEIS = ("/api/ia/", "/api/tunel", "/api/app/", "/api/impr")
+INDISPONIVEIS = ("/api/ia/", "/api/tunel", "/api/app/", "/api/impr", "/api/atualizacao")
 
 
 class Pedido(S.Handler):

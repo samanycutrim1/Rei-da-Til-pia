@@ -1212,6 +1212,7 @@ VIEWS.painel = async () => {
   const maxS = Math.max(1, ...serie.map((s) => s.valor));
   $("#conteudo").innerHTML = `
   <div class="pilha">
+    <div id="aviso-atualizacao"></div>
     ${r.erros_pendentes ? `<div class="aviso"><b>Pedido incluído errado:</b> ${r.erros_pendentes} aviso(s) aguardando sua confirmação. <a href="#" onclick="ir('descartes');return false">Ver o que será descartado</a></div>` : ""}
     ${r.estoque_baixo.length ? `<div class="aviso"><b>Atenção ao estoque:</b> ${r.estoque_baixo.map((p) => `${esc(p.nome)} (${p.estoque <= 0 ? "esgotado" : "restam " + p.estoque})`).join(", ")}. <a href="#" onclick="ir('produtos');return false">Repor estoque</a></div>` : ""}
     <div class="kpis">
@@ -1231,6 +1232,8 @@ VIEWS.painel = async () => {
     </div>
     ${htmlEstoqueDia(prods)}
   </div>`;
+  desenharAtualizacao();
+  conferirAtualizacao().catch(() => {}); // não atrasa o Painel se a internet estiver lenta
   clearInterval(S.timer); // só um atualizador por vez
   S.timer = setInterval(() => { if (S.tela === "painel" && !$("#modal-raiz .modal")) VIEWS.painel().catch(() => {}); }, 60000);
 };
@@ -1947,6 +1950,43 @@ function salvarUsuario(btn, id) {
   });
 }
 
+// ------------------------------------------------- admin: atualização
+async function conferirAtualizacao(forcar) {
+  if (window.REI_WEB || !isAdmin()) return;
+  S.atualizacao = await api("GET", `/api/atualizacao${forcar ? "?forcar=1" : ""}`);
+  desenharAtualizacao();
+}
+function desenharAtualizacao() {
+  const a = S.atualizacao;
+  const aviso = $("#aviso-atualizacao"); // faixa no Painel
+  if (aviso) aviso.innerHTML = a?.nova ? `<div class="aviso"><b>Nova versão ${esc(a.nova)} disponível.</b> <a href="#" onclick="ir('sistema');return false">Atualizar o sistema</a></div>` : "";
+  const el = $("#atualizacao");
+  if (!el || !a) return;
+  const andando = ["baixando", "instalando"].includes(a.estado);
+  el.innerHTML = `
+    <div>Versão em uso: <b>${esc(a.atual)}</b>${a.nova ? ` · disponível: <b>${esc(a.nova)}</b>` : a.erro ? "" : " · o sistema está atualizado ✓"}</div>
+    ${a.notas ? `<div class="muted small">${esc(a.notas)}</div>` : ""}
+    ${a.erro && !andando ? `<div class="erro">${esc(a.erro)}</div>` : ""}
+    ${a.estado === "baixando" ? `<div class="small">Baixando… ${a.progresso}%</div><div class="barra-trilho"><div class="barra-cheia" style="width:${a.progresso}%"></div></div>` : ""}
+    ${a.estado === "instalando" ? `<div class="aviso"><b>Responda SIM na janela do Windows.</b> O sistema fecha, instala e abre sozinho.</div>` : ""}
+    ${andando ? "" : `<div style="display:flex;gap:8px;flex-wrap:wrap">
+      ${a.nova && a.pode_instalar ? `<button class="btn btn-pri" onclick="instalarAtualizacao(this)">Atualizar agora</button>` : ""}
+      <button class="btn" onclick="executar(this, () => conferirAtualizacao(true))">Procurar atualização</button></div>`}
+    ${a.nova && !a.pode_instalar ? `<div class="muted small">Para atualizar, abra esta tela no programa do computador do caixa.</div>` : ""}`;
+}
+function instalarAtualizacao(btn) {
+  if (!confirm("Atualizar o sistema agora?\n\nEle fecha e abre sozinho em cerca de 1 minuto, e os celulares ficam sem acesso nesse tempo. Faça fora do horário de movimento.\n\nSe o link for temporário, o endereço dos celulares muda.")) return;
+  executar(btn, async () => {
+    await api("POST", "/api/atualizacao/instalar");
+    const acompanhar = async () => {
+      if (S.tela !== "sistema") return;
+      try { await conferirAtualizacao(); } catch (e) { return; /* o programa fechou para instalar */ }
+      if (["baixando", "instalando"].includes(S.atualizacao.estado)) setTimeout(acompanhar, 1000);
+    };
+    await acompanhar();
+  });
+}
+
 // --------------------------------------------------------- admin: sistema
 function htmlImpressora(d) {
   const opc = (v, t, atual) => `<option value="${esc(v)}" ${String(v) === String(atual) ? "selected" : ""}>${esc(t)}</option>`;
@@ -2003,9 +2043,28 @@ function htmlLinkSite(d) {
           <div class="muted small">📲 App para Android: <a href="${esc(c.site_url)}app/ReiDaTilapia.apk" target="_blank" rel="noopener">baixar o APK</a>. No app, informe o endereço acima.</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="copiarTexto('${esc(link)}')">Copiar link</button>
           ${peloMundo ? "" : `<button class="btn btn-sm btn-pri" onclick="ligarInternetEquipe(this)" ${ligando ? "disabled" : ""}>Ligar acesso pela internet</button>`}</div></div></div>
+      <label class="campo">Endereço do site (domínio no GitHub)<span style="display:flex;gap:8px;flex-wrap:wrap"><input class="inp" id="site-url" value="${esc(c.site_url)}" placeholder="https://reidatilapia.com.br" style="flex:1;min-width:220px" autocapitalize="none"><button type="button" class="btn btn-sm" onclick="salvarSite(this)">Usar este endereço</button></span></label>
       ${d.tunel.erro ? `<div class="erro">${esc(d.tunel.erro)}</div>` : ""}
       <div class="muted small">O computador do caixa precisa estar ligado, com o sistema aberto. ${c.tunel_modo === "temporario" ? "<b>Com o link rápido, o endereço muda quando o sistema é reiniciado: os celulares precisam ler o QR Code novamente.</b> " : ""}Para um endereço que nunca muda, veja Cardápio online &gt; Endereço fixo.</div>
     </div></div>`;
+}
+// só troca o endereço do QR Code se ele já abrir o site (evita QR Code quebrado)
+function salvarSite(btn) {
+  executar(btn, async () => {
+    let url = $("#site-url").value.trim();
+    if (!url) throw new Error("Informe o endereço do site.");
+    if (!url.includes("://")) url = "https://" + url;
+    url = url.replace(/\/+$/, "") + "/";
+    try {
+      const r = await fetch(`${url}conexao.json`, { cache: "no-store" });
+      if (!r.ok || !("servidor" in (await r.json()))) throw new Error();
+    } catch (e) {
+      throw new Error("Esse endereço ainda não abre o site do restaurante. Confira o domínio no GitHub e no registro.br e tente mais tarde.");
+    }
+    await api("PUT", "/api/loja", { site_url: url });
+    toast("Endereço do site salvo ✓");
+    await VIEWS.sistema();
+  });
 }
 function ligarInternetEquipe(btn) {
   if (!confirm("Ligar o acesso pela internet?\n\nQuem tiver o link verá a tela de login: use senhas fortes para todos os usuários. Na primeira vez o sistema baixa o conector da Cloudflare (cerca de 40 MB).")) return;
@@ -2027,6 +2086,7 @@ VIEWS.sistema = async () => {
   }
   $("#conteudo").innerHTML = `
   <div class="pilha" style="max-width:760px">
+    ${window.REI_WEB ? "" : `<div class="card"><div class="card-cab"><h3>⬆️ Atualização do sistema</h3></div><div class="card-corpo pilha" style="gap:10px" id="atualizacao"><div class="muted">Procurando atualização…</div></div></div>`}
     ${loja ? htmlLinkSite(loja) : ""}
     ${imp ? htmlImpressora(imp) : ""}
     ${window.REI_WEB ? REI_WEB.htmlSistema() : `<div class="card"><div class="card-cab"><h3>Acessar pelo celular</h3></div><div class="card-corpo pilha" style="gap:8px">
@@ -2048,6 +2108,8 @@ VIEWS.sistema = async () => {
       <div class="muted small">Os arquivos CSV abrem no Excel.</div>
     </div></div>
   </div>`;
+  desenharAtualizacao();
+  conferirAtualizacao().catch(() => {});
 };
 
 // ------------------------------------------------------- pedidos online ---
