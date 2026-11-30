@@ -30,8 +30,8 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 /**
- * App Rei da Tilápia: abre o sistema que roda no computador do caixa (mesma rede Wi-Fi).
- * No primeiro uso pede o endereço exibido na janela do sistema (ex.: 192.168.0.10:8080).
+ * App Rei da Tilápia: abre o sistema que roda no computador do caixa, pelo Wi-Fi do restaurante
+ * (ex.: 192.168.0.10:8080) ou pelo link da internet (ex.: https://sistema.reidatilapia.com.br).
  */
 public class MainActivity extends AppCompatActivity {
 
@@ -88,21 +88,43 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private String servidor() {
-        return getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(CHAVE_SERVIDOR, "");
+        // normaliza também o que foi salvo pela versão anterior do app (sem http://)
+        return normalizar(getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(CHAVE_SERVIDOR, ""));
+    }
+
+    /** Endereço da rede local: só nele o app usa conexão sem cadeado (http). */
+    private static boolean redeLocal(String host) {
+        return host.equals("localhost")
+                || host.matches("(10|127)(\\.\\d{1,3}){3}")
+                || host.matches("192\\.168(\\.\\d{1,3}){2}")
+                || host.matches("172\\.(1[6-9]|2\\d|3[01])(\\.\\d{1,3}){2}");
+    }
+
+    /** Devolve "http://ip:8080" no Wi-Fi ou "https://dominio" pela internet; vazio se inválido. */
+    private static String normalizar(String valor) {
+        String v = valor.trim();
+        if (v.isEmpty()) return "";
+        // link do QR Code de "Link do site para a equipe": o endereço vem em ?servidor=
+        String interno = Uri.parse(v).isHierarchical() ? Uri.parse(v).getQueryParameter("servidor") : null;
+        if (interno != null && !interno.trim().isEmpty()) v = interno.trim();
+        if (!v.contains("://")) v = "//" + v;
+        Uri u = Uri.parse(v);
+        String host = u.getHost();
+        if (host == null || (!host.contains(".") && !host.equals("localhost"))) return "";
+        int porta = u.getPort();
+        if (redeLocal(host)) return "http://" + host + ":" + (porta > 0 ? porta : 8080);
+        return "https://" + host + (porta > 0 ? ":" + porta : "");
     }
 
     private void salvarServidor(String valor) {
-        String v = valor.trim().replace("http://", "").replace("https://", "");
-        while (v.endsWith("/")) v = v.substring(0, v.length() - 1);
-        if (!v.isEmpty() && !v.contains(":")) v = v + ":8080";
         SharedPreferences.Editor e = getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
-        e.putString(CHAVE_SERVIDOR, v);
+        e.putString(CHAVE_SERVIDOR, normalizar(valor));
         e.apply();
     }
 
     private void abrir() {
         mostrandoErro = false;
-        web.loadUrl("http://" + servidor() + "/");
+        web.loadUrl(servidor() + "/");
     }
 
     private void pedirServidor(boolean primeiraVez) {
@@ -110,11 +132,12 @@ public class MainActivity extends AppCompatActivity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(22), dp(8), dp(22), 0);
         TextView dica = new TextView(this);
-        dica.setText("Digite o endereço que aparece na janela do sistema no computador do caixa "
-                + "(linha \"Endereço para o app\").\n\nO celular precisa estar no mesmo Wi-Fi.");
+        dica.setText("Digite o endereço do sistema.\n\n"
+                + "Pela internet: o link do restaurante.\n"
+                + "No Wi-Fi: o endereço que aparece no computador do caixa.");
         box.addView(dica);
         EditText campo = new EditText(this);
-        campo.setHint("Ex.: 192.168.0.10:8080");
+        campo.setHint("sistema.reidatilapia.com.br ou 192.168.0.10:8080");
         campo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         campo.setText(servidor());
         box.addView(campo);
@@ -143,7 +166,7 @@ public class MainActivity extends AppCompatActivity {
                 + "<div class='c'><h2>Sem conexão com o caixa</h2>"
                 + "<p>Não foi possível acessar <b>" + servidor() + "</b>.</p>"
                 + "<p style='font-size:14px;color:#6f5a4b'>Confira se o computador está ligado com o sistema aberto "
-                + "e se o celular está no mesmo Wi-Fi do restaurante.</p>"
+                + "e se o celular tem internet (ou está no Wi-Fi do restaurante).</p>"
                 + "<a class='p' href='app://tentar'>Tentar novamente</a>"
                 + "<a class='s' href='app://config'>Alterar endereço</a></div></body></html>";
         web.loadDataWithBaseURL("app://erro", html, "text/html", "UTF-8", null);
@@ -156,7 +179,7 @@ public class MainActivity extends AppCompatActivity {
             if (url.startsWith("app://tentar")) { abrir(); return true; }
             if (url.startsWith("app://config")) { pedirServidor(false); return true; }
             String host = req.getUrl().getHost();
-            if (host != null && servidor().startsWith(host)) return false;
+            if (host != null && host.equalsIgnoreCase(Uri.parse(servidor()).getHost())) return false;
             startActivity(new Intent(Intent.ACTION_VIEW, req.getUrl()));
             return true;
         }

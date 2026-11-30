@@ -63,12 +63,32 @@ def _cabecalho(f, loja):
     f.traco()
 
 
+NOMES_SETOR = {"cozinha": "COZINHA", "bar": "BAR"}
+
+
+def _agrupar_setor(d):
+    """Comanda com itens da cozinha e do bar: imprime em blocos. Retorna (itens, {posição: título})."""
+    itens = list(d["itens"])
+    if d.get("setor") or d.get("titulo") == "CONTA" or len({i.get("setor") for i in itens} & set(NOMES_SETOR)) < 2:
+        return itens, {}
+    itens.sort(key=lambda i: list(NOMES_SETOR).index(i["setor"]))
+    titulos = {}
+    for n, i in enumerate(itens):
+        if not n or itens[n - 1]["setor"] != i["setor"]:
+            titulos[n] = NOMES_SETOR[i["setor"]]
+    return itens, titulos
+
+
 def montar_comanda(d, colunas=48):
-    """d: loja, titulo, destaque, numero, data_hora, atendente, cliente, telefone, endereco, referencia,
+    """d: loja, setor ("Cozinha"/"Bar"; vazio quando os itens são dos dois), titulo, destaque, numero, data_hora, atendente, cliente, telefone, endereco, referencia,
     itens [{nome, quantidade, preco_unit, brinde, observacao}], taxa, desconto, total, pagamento, troco_para,
     observacao, aviso, sem_valores (reimpressão pelo funcionário)."""
     f = Folha(colunas)
     _cabecalho(f, d.get("loja") or "Rei da Tilápia - Bar e Gastronomia")
+    if d.get("setor"):
+        f.centro(d["setor"].upper(), "grande")
+        f.traco()
+    itens, titulos = _agrupar_setor(d)
     if d.get("titulo"):
         f.centro(d["titulo"], "negrito")
     if d.get("destaque"):
@@ -83,7 +103,9 @@ def montar_comanda(d, colunas=48):
     f.traco()
     if d.get("sem_valores"):
         f.texto("QTD ITEM", "negrito")
-        for i in d["itens"]:
+        for n, i in enumerate(itens):
+            if n in titulos:
+                f.centro(f"-- {titulos[n]} --", "negrito")
             f.texto(f"{i['quantidade']}x {i['nome']}", "negrito")
             if i.get("observacao"):
                 f.texto(f"* {i['observacao']}", "negrito", recuo=4)
@@ -94,7 +116,9 @@ def montar_comanda(d, colunas=48):
         return f.linhas
     f.par("QTD ITEM", "VALOR", "negrito")
     subtotal = 0
-    for i in d["itens"]:
+    for n, i in enumerate(itens):
+        if n in titulos:
+            f.centro(f"-- {titulos[n]} --", "negrito")
         valor = 0 if i.get("brinde") else i["quantidade"] * i["preco_unit"]
         subtotal += valor
         f.par(f"{i['quantidade']}x {i['nome']}", "BRINDE" if i.get("brinde") else _dinheiro(valor), "negrito")
@@ -110,6 +134,13 @@ def montar_comanda(d, colunas=48):
     if d.get("desconto"):
         f.par("Desconto", "-" + _dinheiro(d["desconto"]))
     f.par("TOTAL", "R$ " + _dinheiro(d["total"]), "negrito")
+    if d.get("pago"):  # conta aberta com pagamento antecipado
+        resto = d["total"] - d["pago"]
+        f.par("Pago antecipado", "-" + _dinheiro(d["pago"]))
+        if resto:
+            f.par("FALTA PAGAR" if resto > 0 else "DEVOLVER", "R$ " + _dinheiro(abs(resto)), "negrito")
+        else:
+            f.centro("*** PAGO ANTECIPADO ***", "negrito")
     if d.get("pagamento"):
         f.texto(f"Pagamento: {d['pagamento']}")
     if d.get("troco_para"):
@@ -121,6 +152,24 @@ def montar_comanda(d, colunas=48):
     f.traco()
     f.centro("Obrigado pela preferência!")
     f.centro("NÃO É DOCUMENTO FISCAL")
+    return f.linhas
+
+
+def montar_troca(d, colunas=48):
+    """d: loja, de, para, cliente, quem, data_hora, itens [{quantidade, nome, setor}] ainda não entregues."""
+    f = Folha(colunas)
+    _cabecalho(f, d["loja"])
+    f.centro("TROCA DE MESA", "negrito")
+    f.centro(f"{d['de']} -> {d['para']}".upper(), "grande")
+    if d.get("cliente"):
+        f.texto(f"Cliente: {d['cliente']}")
+    f.par(d["quem"], d["data_hora"])
+    f.traco()
+    f.texto("Ainda falta entregar:", "negrito")
+    for i in d["itens"]:
+        setor = f" ({i['setor']})" if i.get("setor") else ""
+        f.texto(f"{i['quantidade']}x {i['nome']}{setor}", "negrito", recuo=2)
+    f.traco()
     return f.linhas
 
 

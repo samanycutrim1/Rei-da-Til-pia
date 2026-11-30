@@ -1,6 +1,6 @@
 =====================================================================
    REI DA TILÁPIA - BAR E GASTRONOMIA
-   Sistema de Gestão v3.5: Vendas, Estoque, Financeiro,
+   Sistema de Gestão v3.6: Vendas, Estoque, Financeiro,
    Cardápio Digital, Pedidos Online e Auditoria por Câmeras (IA)
 =====================================================================
 
@@ -67,15 +67,17 @@ Os dados ficam em:  C:\Users\<seu usuário>\AppData\Local\ReiDaTilapia\dados
       o seu cardápio (nome, categoria, preço, custo e quantidade).
       - "Controlar estoque": desmarque para itens sem contagem.
       - "Estoque mínimo": o sistema avisa quando chegar nesse número.
-   2. Usuários: cadastre cada funcionário com perfil "Funcionário".
-      Informe uma senha provisória; no 1º acesso ele cria a dele.
+   2. Usuários: cadastre cada pessoa com o perfil "Atendente (pedidos)"
+      ou "Cobrança". Informe uma senha provisória; no 1º acesso a pessoa
+      cria a própria.
       Para bloquear alguém, edite e desmarque "Usuário ativo".
 
 
 3) O QUE CADA PERFIL ACESSA
 ---------------------------
- FUNCIONÁRIO (não vê nenhum valor em dinheiro)
+ ATENDENTE (não vê nenhum valor em dinheiro)
    - Mesas: quais estão ocupadas, há quanto tempo e o que foi pedido.
+   - Coloca o nome do cliente na mesa e troca o cliente de mesa.
    - Novo pedido: escolhe a mesa (ou Balcão / viagem) e envia.
    - Dar baixa: marca o pedido como entregue.
    - Cancelar com justificativa (somente antes da entrega).
@@ -83,6 +85,13 @@ Os dados ficam em:  C:\Users\<seu usuário>\AppData\Local\ReiDaTilapia\dados
    - Pedidos do cardápio: confirma, acompanha e dá baixa.
    - Cardápio / QR Code: mostra ao cliente.
    - NÃO fecha mesa, não recebe pagamento, não dá desconto nem brinde.
+
+ COBRANÇA (só fecha comandas)
+   - Mesas: vê o valor de cada comanda aberta.
+   - Imprime a conta, recebe, informa a forma de pagamento e fecha a mesa.
+   - NÃO faz nem cancela pedidos, não dá desconto, não vê o total do dia,
+     vendas, custos, financeiro, contas já fechadas ou usuários.
+   - O histórico das mesas mostra ao administrador quem recebeu cada conta.
 
  ADMINISTRADOR (acessa tudo)
    - Mesas com valores, imprimir a conta, fechar a mesa informando a
@@ -98,8 +107,9 @@ Os dados ficam em:  C:\Users\<seu usuário>\AppData\Local\ReiDaTilapia\dados
    2. Novos pedidos da mesma mesa entram na mesma conta.
    3. Pedidos feitos pelo QR Code aparecem em vermelho na mesa; depois
       de confirmados em "Pedidos do cardápio", entram na conta.
-   4. Para encerrar (administrador): toque na mesa > "Imprimir conta" >
-      "Fechar mesa" > escolha como o cliente pagou. A mesa fica livre.
+   4. Para encerrar (cobrança ou administrador): toque na mesa >
+      "Imprimir conta" > "Fechar mesa" > escolha como o cliente pagou.
+      A mesa fica livre. Se algo ainda não foi entregue, a tela avisa.
    5. A quantidade de mesas é definida em "Cardápio online".
    Observação: a conta é paga com uma única forma de pagamento. Para
    pagamento dividido, use "Outro" e anote a divisão.
@@ -539,3 +549,88 @@ PROBLEMAS COMUNS
    - Avance: Iniciar preparo > Marcar como pronto > Servido. "Servido"
      é o mesmo que dar baixa na mesa.
    - Um alarme toca nos aparelhos abertos quando chega um pedido.
+
+
+14) NOVIDADES DA VERSÃO 3.6
+---------------------------
+ NOME DO CLIENTE NA MESA
+   - Ao lançar o pedido, escolha a mesa e preencha "Nome do cliente".
+   - Ou toque na mesa ocupada > "Colocar nome do cliente".
+   - O nome aparece no painel de mesas, na conta e nas comandas.
+   - Pedido pelo QR Code: se a mesa estiver sem nome, usa o do cliente.
+
+ TROCA DE MESA
+   - Toque na mesa ocupada > "Trocar de mesa" > escolha uma mesa LIVRE.
+   - A conta inteira vai junto: pedidos, nome e tempo de mesa.
+   - A tela mostra quem trocou e a que horas. Se houver pedido ainda não
+     entregue e a impressão automática estiver ligada, sai um aviso.
+   - Não junta contas de duas mesas ocupadas.
+
+ PAGAMENTO ANTECIPADO (cobrança ou administrador)
+   - Toque na mesa > "Pagamento antecipado" > informe o valor (todo ou
+     parte) e a forma de pagamento > "Registrar pagamento".
+   - A mesa CONTINUA ABERTA e aparece em roxo, "PAGO ANTECIPADO" (ou
+     "PAGO EM PARTE"). Os atendentes veem o aviso, sem valores.
+   - Pedidos feitos depois entram como saldo a cobrar.
+   - No fechamento o sistema cobra só o que falta. Se estiver tudo pago,
+     basta "Liberar mesa". Se sobrou dinheiro (item cancelado), ele
+     mostra quanto devolver.
+   - Só o administrador desfaz um pagamento lançado errado (com motivo) e
+     cancela pedido que já foi pago.
+   - Não esqueça de fechar a mesa quando o cliente sair.
+
+ COBRANÇA COM OS PEDIDOS JUNTOS
+   - Na cobrança e no fechamento, os itens aparecem somados numa lista só.
+     A separação por cozinha e bar vale para o preparo e a entrega.
+
+ LIGAR E DESLIGAR OS PEDIDOS PELO CARDÁPIO (só administrador)
+   - No topo das telas Mesas e Pedidos: "Desligar pedidos" / "Ligar
+     pedidos". Use em dias de muito movimento.
+   - Desligado, o cliente continua vendo o cardápio, mas não envia pedido.
+     Os pedidos que já chegaram continuam na fila.
+   - Fica desligado até alguém ligar de novo, mesmo se reiniciar.
+   - Para desligar só um tipo (mesa, retirada ou entrega): menu
+     "Cardápio online".
+
+ APP ANDROID E ACESSO PELO LINK
+   - Android: abra o link do site no celular e toque em "Baixar o
+     aplicativo para Android". Permita "instalar de fontes
+     desconhecidas". Para trocar por uma versão nova do app, desinstale a
+     antiga antes.
+   - Ao abrir, informe o link do restaurante (pela internet) ou o endereço
+     do computador do caixa (no Wi-Fi).
+   - iPhone e outros: abra o link no navegador e use "Adicionar à tela de
+     início".
+
+ TELA TRAVADA (corrigido nesta versão)
+   - Na versão 3.5, deixar o Painel aberto fazia o sistema travar e voltar
+     sempre para ele. Se acontecer antes de atualizar, encerre o programa
+     (ícone ao lado do relógio > Sair) e abra de novo.
+
+ COZINHA E BAR SEPARADOS
+   - Um pedido com comida e bebida vira DOIS pedidos: um da cozinha
+     (laranja) e um do bar (azul), cada um com sua comanda e sua baixa.
+   - Na aba Pedidos, escolha "Cozinha" ou "Bar" no aparelho de cada setor.
+     O aparelho memoriza a escolha.
+   - Pedidos do cardápio para a mesa também são separados ao confirmar.
+     Retirada e entrega continuam juntos (um pacote e um pagamento), com
+     os itens divididos em blocos.
+   - ANTES DE USAR: em Produtos e estoque > "Cozinha ou bar", confira para
+     onde vai cada produto. Os marcados em amarelo têm nome de bebida e
+     estão indo para a cozinha.
+
+ CALCULADORA DE CUSTOS E PREÇOS (só administrador)
+   1. Menu "Calculadora de preços" > escolha o produto.
+   2. Para cada ingrediente: quanto comprou, quanto pagou e quanto usa.
+      Ex.: comprou 5 kg por R$ 160,00 e usa 600 g.
+   3. Informe quantas unidades a receita rende e outros custos por
+      unidade (embalagem, gelo, canudo).
+   4. Ajuste os percentuais (perdas, despesas fixas, impostos, cartão e
+      lucro) e toque em "Usar como padrão". Os valores iniciais são só um
+      exemplo: use os do restaurante.
+   5. O sistema mostra o custo, o preço mínimo (sem lucro), o preço
+      sugerido (terminado em ,90) e quanto sobra no preço atual.
+   - O preço do cardápio só muda em "Salvar custo e mudar o preço".
+   - Conta: preço = custo / (1 - despesas% - impostos% - cartão% - lucro%).
+   - "Preços de todos os itens" mostra o que está sem custo, dando
+     prejuízo ou abaixo do sugerido.

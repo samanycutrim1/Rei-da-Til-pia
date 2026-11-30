@@ -37,7 +37,7 @@ try:
 except ImportError:
     pass
 
-VERSAO = "3.5"
+VERSAO = "3.6"
 PORTA = int(os.environ.get("REI_PORTA", "8080"))
 if getattr(sys, "frozen", False):  # executável gerado pelo PyInstaller
     BASE = os.path.dirname(sys.executable)
@@ -58,6 +58,7 @@ CATEGORIAS = ["Porções", "Pratos", "Bebidas", "Sobremesas", "Outros"]
 PAGAMENTOS = ["Dinheiro", "PIX", "Cartão de Débito", "Cartão de Crédito", "Outro"]
 PAGAMENTO_BRINDE = "Brinde"  # venda 100% brinde: sem cobrança
 PAGAMENTO_ABERTO = "Conta aberta"  # pedido de mesa ainda não pago
+PAGAMENTO_MISTO = "Misto"  # conta paga com mais de uma forma
 PAGAMENTOS_CLIENTE = ["PIX", "Dinheiro", "Cartão de Débito", "Cartão de Crédito"]
 TIPOS_PEDIDO = {"mesa": "Mesa", "retirada": "Retirada", "delivery": "Delivery"}
 STATUS_PEDIDO = ["novo", "aceito", "preparo", "pronto", "saiu", "entregue", "cancelado"]
@@ -101,6 +102,12 @@ CONFIG_PADRAO = {
     "ia_cotacao": "5.50",
     # página do GitHub que leva os celulares até este computador
     "site_url": "https://samanycutrim1.github.io/Rei-da-Til-pia/",
+    # calculadora de preços: percentuais iniciais (o administrador ajusta aos do restaurante)
+    "calc_perdas": "5",
+    "calc_fixas": "25",
+    "calc_impostos": "6",
+    "calc_cartao": "3",
+    "calc_margem": "20",
     # impressora de comandas
     "imp_nome": "",
     "imp_modo": "direto",
@@ -150,10 +157,10 @@ def adicionar_coluna(con, tabela, coluna, definicao):
         con.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {definicao}")
 
 
-def copia_pre_migracao(con):
-    """Cópia do banco ANTES de acrescentar as colunas de brinde (só na primeira vez)."""
+def copia_pre_migracao(con, nome="antes_dos_brindes.db"):
+    """Cópia do banco ANTES de acrescentar colunas de uma versão nova (só na primeira vez)."""
     try:
-        destino = os.path.join(BACKUPS, "antes_dos_brindes.db")
+        destino = os.path.join(BACKUPS, nome)
         if not os.path.exists(destino):
             os.makedirs(BACKUPS, exist_ok=True)
             dst = sqlite3.connect(destino)
@@ -415,15 +422,51 @@ def iniciar_banco():
     adicionar_coluna(con, "vendas", "entregue_por", "INTEGER")
     con.execute("CREATE INDEX IF NOT EXISTS ix_vendas_conta ON vendas(conta_id)")
     adicionar_coluna(con, "pedidos", "origem", "TEXT NOT NULL DEFAULT 'cardapio'")
+    cols = [r["name"] for r in con.execute("PRAGMA table_info(produtos)")]
+    if "setor" not in cols:
+        con.execute("ALTER TABLE produtos ADD COLUMN setor TEXT NOT NULL DEFAULT 'cozinha'")
+        con.execute("UPDATE produtos SET setor='bar' WHERE categoria='Bebidas'")
+    # versão 3.6: perfil de cobrança, nome do cliente na mesa, troca de mesa e pedidos de bar/cozinha
+    if not novo and "setor" not in [r["name"] for r in con.execute("PRAGMA table_info(vendas)")]:
+        copia_pre_migracao(con, "antes_da_versao_3.6.db")
+    # a cobrança é um "funcionario" com outra função (assim a tabela antiga não precisa ser recriada)
+    adicionar_coluna(con, "usuarios", "funcao", "TEXT NOT NULL DEFAULT 'pedidos'")
+    adicionar_coluna(con, "contas", "cliente", "TEXT NOT NULL DEFAULT ''")
+    adicionar_coluna(con, "vendas", "setor", "TEXT NOT NULL DEFAULT ''")  # '' = misto
+    adicionar_coluna(con, "pedidos", "setor", "TEXT NOT NULL DEFAULT ''")
+    adicionar_coluna(con, "pedidos", "grupo", "INTEGER")  # parte separada de um pedido do cardápio
+    con.execute("""CREATE TABLE IF NOT EXISTS trocas_mesa (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conta_id INTEGER NOT NULL REFERENCES contas(id),
+        de TEXT NOT NULL,
+        para TEXT NOT NULL,
+        usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+        data_hora TEXT NOT NULL
+    )""")
+    con.execute("""CREATE TABLE IF NOT EXISTS pagamentos_conta (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conta_id INTEGER NOT NULL REFERENCES contas(id),
+        valor INTEGER NOT NULL,
+        forma TEXT NOT NULL,
+        tipo TEXT NOT NULL,
+        data_hora TEXT NOT NULL,
+        usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+        estornado_em TEXT,
+        estornado_por INTEGER,
+        motivo_estorno TEXT
+    )""")
+    con.execute("CREATE INDEX IF NOT EXISTS ix_pagamentos_conta ON pagamentos_conta(conta_id)")
+    con.execute("""CREATE TABLE IF NOT EXISTS fichas_custo (
+        produto_id INTEGER PRIMARY KEY REFERENCES produtos(id),
+        dados TEXT NOT NULL,
+        atualizado_em TEXT NOT NULL,
+        usuario_id INTEGER
+    )""")
     # pedidos de mesa lançados antes desta versão e ainda não entregues passam a aparecer em Pedidos
     for v in con.execute(
         """SELECT v.id FROM vendas v JOIN contas c ON c.id=v.conta_id WHERE v.status='ok' AND c.status='aberta'
            AND v.pedido_id IS NULL AND v.entregue_em IS NULL ORDER BY v.id""").fetchall():
         criar_pedido_equipe(con, v["id"])
-    cols = [r["name"] for r in con.execute("PRAGMA table_info(produtos)")]
-    if "setor" not in cols:
-        con.execute("ALTER TABLE produtos ADD COLUMN setor TEXT NOT NULL DEFAULT 'cozinha'")
-        con.execute("UPDATE produtos SET setor='bar' WHERE categoria='Bebidas'")
     for k, v in CONFIG_PADRAO.items():
         con.execute("INSERT OR IGNORE INTO config (chave, valor) VALUES (?,?)", (k, v))
 
@@ -688,7 +731,8 @@ SEM_REVISAO = {"api_login", "api_logout", "api_imprimir", "api_impressora_teste"
 
 
 def rota(metodo, caminho, perfil=None, upload=False, trava=True):
-    """perfil: None = público | 'logado' | 'admin'.  upload: False | 'midia' | 'foto_ia' | 'gravacao'.
+    """perfil: None = público | 'logado' | 'pedidos' (admin ou atendente) |
+    'cobranca' (admin ou cobrança) | 'admin'.  upload: False | 'midia' | 'foto_ia' | 'gravacao'.
     trava=False: a rota pode demorar (câmera) e não segura a trava global do banco."""
     partes = caminho.strip("/").split("/")
     if upload is True:
@@ -750,9 +794,21 @@ def api_login(ctx):
     return {"token": token, "usuario": usuario_publico(u)}
 
 
+PERFIS = ("admin", "funcionario", "caixa")  # funcionario = atendente (só pedidos); caixa = só cobrança
+
+
+def perfil_de(u):
+    return "caixa" if u["perfil"] == "funcionario" and u["funcao"] == "cobranca" else u["perfil"]
+
+
+def perfil_no_banco(perfil):
+    """(perfil, funcao) gravados para o perfil escolhido na tela."""
+    return ("funcionario", "cobranca") if perfil == "caixa" else (perfil, "pedidos")
+
+
 def usuario_publico(u):
     return {
-        "id": u["id"], "nome": u["nome"], "login": u["login"], "perfil": u["perfil"],
+        "id": u["id"], "nome": u["nome"], "login": u["login"], "perfil": perfil_de(u),
         "ativo": bool(u["ativo"]), "trocar_senha": bool(u["trocar_senha"]), "criado_em": u["criado_em"],
     }
 
@@ -797,12 +853,12 @@ def api_usuario_criar(ctx):
     senha = b.get("senha") or ""
     exigir(len(senha) >= 6, "A senha precisa ter pelo menos 6 caracteres.")
     perfil = b.get("perfil")
-    exigir(perfil in ("admin", "funcionario"), "Perfil inválido.")
+    exigir(perfil in PERFIS, "Perfil inválido.")
     existe = ctx.con.execute("SELECT 1 FROM usuarios WHERE login=?", (login,)).fetchone()
     exigir(not existe, "Já existe um usuário com esse login.")
     ctx.con.execute(
-        "INSERT INTO usuarios (nome, login, senha, perfil, trocar_senha, criado_em) VALUES (?,?,?,?,?,?)",
-        (nome, login, hash_senha(senha), perfil, 1 if b.get("trocar_senha", True) else 0, agora()),
+        "INSERT INTO usuarios (nome, login, senha, perfil, funcao, trocar_senha, criado_em) VALUES (?,?,?,?,?,?,?)",
+        (nome, login, hash_senha(senha), *perfil_no_banco(perfil), 1 if b.get("trocar_senha", True) else 0, agora()),
     )
     ctx.con.commit()
     return {"ok": True}
@@ -814,8 +870,8 @@ def api_usuario_editar(ctx, id):
     exigir(u, "Usuário não encontrado.", 404)
     b = ctx.body
     nome = texto(b.get("nome", u["nome"]), "o nome")
-    perfil = b.get("perfil", u["perfil"])
-    exigir(perfil in ("admin", "funcionario"), "Perfil inválido.")
+    perfil = b.get("perfil", perfil_de(u))
+    exigir(perfil in PERFIS, "Perfil inválido.")
     ativo = 1 if b.get("ativo", bool(u["ativo"])) else 0
     if id == ctx.usuario["id"]:
         exigir(ativo == 1, "Você não pode desativar o seu próprio usuário.")
@@ -825,11 +881,12 @@ def api_usuario_editar(ctx, id):
             "SELECT COUNT(*) FROM usuarios WHERE perfil='admin' AND ativo=1 AND id<>?", (id,)
         ).fetchone()[0]
         exigir(outros > 0, "É preciso manter pelo menos um administrador ativo.")
-    ctx.con.execute("UPDATE usuarios SET nome=?, perfil=?, ativo=? WHERE id=?", (nome, perfil, ativo, id))
+    ctx.con.execute("UPDATE usuarios SET nome=?, perfil=?, funcao=?, ativo=? WHERE id=?",
+                    (nome, *perfil_no_banco(perfil), ativo, id))
     if b.get("nova_senha"):
         exigir(len(b["nova_senha"]) >= 6, "A senha precisa ter pelo menos 6 caracteres.")
         ctx.con.execute("UPDATE usuarios SET senha=?, trocar_senha=1 WHERE id=?", (hash_senha(b["nova_senha"]), id))
-    if not ativo or b.get("nova_senha") or perfil != u["perfil"]:
+    if not ativo or b.get("nova_senha") or perfil != perfil_de(u):
         ctx.con.execute("DELETE FROM sessoes WHERE usuario_id=?", (id,))
     ctx.con.commit()
     return {"ok": True}
@@ -864,7 +921,7 @@ def reservados(con):
     }
 
 
-@rota("GET", "/api/produtos", "logado")
+@rota("GET", "/api/produtos", "pedidos")
 def api_produtos(ctx):
     todos = ctx.q.get("todos") == "1" and ctx.admin
     sql = "SELECT * FROM produtos" + ("" if todos else " WHERE ativo=1") + " ORDER BY categoria, nome"
@@ -885,6 +942,7 @@ def api_produtos(ctx):
         d["vendidos_hoje"] = vendidos.get(p["id"], 0)
         d["reservado"] = res.get(p["id"], 0)
         d["midias"] = mids.get(p["id"], [])
+        d["setor_pedido"] = setor_do_pedido(p)
         if not ctx.admin:
             d = sem_valores(d)
             d.pop("vendidos_hoje", None)
@@ -916,6 +974,47 @@ def setor_produto(v, categoria):
     if v in ("cozinha", "bar", "nenhum"):
         return v
     return "bar" if categoria == "Bebidas" else "cozinha"
+
+
+# ---- para onde vai o pedido: cozinha ou bar
+SETORES_PEDIDO = {"cozinha": "Cozinha", "bar": "Bar"}
+
+
+def setor_do_pedido(p):
+    """'nenhum' é só para as câmeras: para o pedido vale a categoria."""
+    if p["setor"] in SETORES_PEDIDO:
+        return p["setor"]
+    return "bar" if p["categoria"] == "Bebidas" else "cozinha"
+
+
+def por_setor(itens, produto):
+    """Separa itens em {setor: [itens]}, sempre com a cozinha primeiro."""
+    grupos = {s: [] for s in SETORES_PEDIDO}
+    for item in itens:
+        grupos[setor_do_pedido(produto(item))].append(item)
+    return {s: v for s, v in grupos.items() if v}
+
+
+def itens_com_setor(con, tabela, coluna, ident):
+    """Itens de uma venda ou pedido, cada um com o setor do produto."""
+    itens = linhas(con.execute(
+        f"""SELECT i.*, p.setor produto_setor, p.categoria produto_categoria FROM {tabela} i
+            JOIN produtos p ON p.id=i.produto_id WHERE i.{coluna}=? ORDER BY i.id""", (ident,)))
+    for i in itens:
+        i["setor"] = setor_do_pedido({"setor": i.pop("produto_setor"), "categoria": i.pop("produto_categoria")})
+    return itens
+
+
+@rota("PUT", "/api/produtos/setores", "admin")
+def api_produtos_setores(ctx):
+    """Conferência rápida: define de uma vez quais produtos saem pela cozinha e quais pelo bar."""
+    setores = ctx.body.get("setores")
+    exigir(isinstance(setores, dict) and 0 < len(setores) <= 2000, "Nada para salvar.")
+    for chave, setor in setores.items():
+        exigir(setor in SETORES_PEDIDO, "Escolha cozinha ou bar.")
+        ctx.con.execute("UPDATE produtos SET setor=? WHERE id=?", (setor, inteiro(chave, "produto")))
+    ctx.con.commit()
+    return {"ok": True, "alterados": len(setores)}
 
 
 @rota("POST", "/api/produtos", "admin")
@@ -962,6 +1061,7 @@ def api_produto_excluir(ctx, id):
         return {"ok": True, "msg": "O produto já tem vendas registradas, então foi apenas desativado."}
     arquivos = [m["arquivo"] for m in ctx.con.execute("SELECT arquivo FROM midias WHERE produto_id=?", (id,))]
     ctx.con.execute("DELETE FROM midias WHERE produto_id=?", (id,))
+    ctx.con.execute("DELETE FROM fichas_custo WHERE produto_id=?", (id,))
     ctx.con.execute("DELETE FROM movimentos_estoque WHERE produto_id=?", (id,))
     ctx.con.execute("DELETE FROM produtos WHERE id=?", (id,))
     ctx.con.commit()
@@ -1066,11 +1166,11 @@ def criar_pedido_equipe(con, venda_id):
     ts = v["data_hora"]
     cur = con.execute(
         """INSERT INTO pedidos (codigo, criado_em, data, atualizado_em, tipo, status, cliente_nome, mesa, observacao,
-           pagamento, subtotal, taxa_entrega, total, venda_id, atendido_por, origem)
-           VALUES (?,?,?,?,?,'aceito',?,?,?,?,?,0,?,?,?,'equipe')""",
+           pagamento, subtotal, taxa_entrega, total, venda_id, atendido_por, origem, setor)
+           VALUES (?,?,?,?,?,'aceito',?,?,?,?,?,0,?,?,?,'equipe',?)""",
         (secrets.token_urlsafe(9), ts, v["data"], ts, "mesa" if na_mesa else "retirada",
          "" if na_mesa else mesa.removeprefix("Balcão: "), mesa if na_mesa else "", v["observacao"], v["pagamento"],
-         v["total"] + v["desconto"], v["total"], venda_id, v["usuario_id"]))
+         v["total"] + v["desconto"], v["total"], venda_id, v["usuario_id"], v["setor"]))
     pid = cur.lastrowid
     con.execute(
         """INSERT INTO pedido_itens (pedido_id, produto_id, nome, quantidade, preco_unit, observacao)
@@ -1084,15 +1184,18 @@ def criar_pedido_equipe(con, venda_id):
 # Cada pedido continua sendo uma venda. Enquanto a conta da mesa está aberta, a venda fica com o
 # pagamento "Conta aberta"; o administrador escolhe a forma de pagamento ao fechar a mesa.
 CAMPOS_VALOR = ("total", "subtotal", "desconto", "taxa_entrega", "troco_para", "preco", "preco_unit",
-                "preco_tabela", "custo", "custo_unit", "valor_retirado", "valor")
+                "preco_tabela", "custo", "custo_unit", "valor_retirado", "valor", "pago", "falta", "pagamentos")
 
 
-def sem_valores(obj):
+CAMPOS_CUSTO = ("custo", "custo_unit", "valor_retirado")  # a cobrança vê o preço, não o custo
+
+
+def sem_valores(obj, campos=CAMPOS_VALOR):
     """Retira qualquer valor em dinheiro das respostas enviadas a funcionários."""
     if isinstance(obj, dict):
-        return {k: sem_valores(v) for k, v in obj.items() if k not in CAMPOS_VALOR}
+        return {k: sem_valores(v, campos) for k, v in obj.items() if k not in campos}
     if isinstance(obj, list):
-        return [sem_valores(x) for x in obj]
+        return [sem_valores(x, campos) for x in obj]
     return obj
 
 
@@ -1113,9 +1216,26 @@ def conta_aberta(con, conta_id):
     return bool(conta_id and con.execute("SELECT 1 FROM contas WHERE id=? AND status='aberta'", (conta_id,)).fetchone())
 
 
+def pagamentos_ativos(con, conta_id):
+    return linhas(con.execute(
+        "SELECT * FROM pagamentos_conta WHERE conta_id=? AND estornado_em IS NULL ORDER BY id", (conta_id,)))
+
+
+def total_conta(con, conta_id):
+    return con.execute("SELECT COALESCE(SUM(total),0) FROM vendas WHERE conta_id=? AND status='ok'", (conta_id,)).fetchone()[0]
+
+
+def situacao_pagamento(total, pago):
+    if pago <= 0:
+        return ""
+    return "devolver" if pago > total else "pago" if pago == total else "parcial"
+
+
 def liberar_conta_vazia(con, conta_id, usuario_id):
     """Se todos os pedidos da conta foram cancelados, a mesa fica livre."""
-    if conta_id and not con.execute("SELECT 1 FROM vendas WHERE conta_id=? AND status='ok'", (conta_id,)).fetchone():
+    # com pagamento antecipado a mesa continua aberta até a cobrança devolver o dinheiro e fechar
+    if conta_id and not pagamentos_ativos(con, conta_id) \
+            and not con.execute("SELECT 1 FROM vendas WHERE conta_id=? AND status='ok'", (conta_id,)).fetchone():
         con.execute("UPDATE contas SET status='cancelada', fechada_em=?, fechada_por=?, total=0 WHERE id=? AND status='aberta'",
                     (agora(), usuario_id, conta_id))
 
@@ -1136,7 +1256,13 @@ def resumo_conta(con, c):
     r = con.execute(
         """SELECT COUNT(*) pedidos, COALESCE(SUM(total),0) total, COALESCE(SUM(entregue_em IS NULL),0) a_entregar
            FROM vendas WHERE conta_id=? AND status='ok'""", (c["id"],)).fetchone()
+    falta = {x["setor"]: x["n"] for x in con.execute(
+        """SELECT setor, COUNT(*) n FROM vendas WHERE conta_id=? AND status='ok' AND entregue_em IS NULL
+           GROUP BY setor ORDER BY setor DESC""", (c["id"],))}
+    pago = sum(p["valor"] for p in pagamentos_ativos(con, c["id"]))
     return {"conta_id": c["id"], "mesa": c["mesa"], "rotulo": rotulo_mesa(c["mesa"]), "status": c["status"],
+            "pago": pago, "falta": r["total"] - pago, "pagamento_situacao": situacao_pagamento(r["total"], pago),
+            "cliente": c["cliente"], "a_entregar_setor": falta,
             "aberta_em": c["aberta_em"], "fechada_em": c["fechada_em"],
             "minutos": minutos_entre(c["aberta_em"], c["fechada_em"] or agora()),
             "pedidos": r["pedidos"], "a_entregar": r["a_entregar"], "total": r["total"]}
@@ -1156,13 +1282,19 @@ def api_mesas(ctx):
     mesas = []
     for m in dict.fromkeys(nomes):
         d = abertas.get(m) or {"conta_id": None, "mesa": m, "rotulo": rotulo_mesa(m), "pedidos": 0, "a_entregar": 0,
-                               "minutos": 0, "total": 0, "aberta_em": None}
+                               "minutos": 0, "total": 0, "aberta_em": None, "cliente": "", "a_entregar_setor": {},
+                               "pago": 0, "falta": 0, "pagamento_situacao": ""}
         d["ocupada"] = bool(d["conta_id"])
         d["novos"] = novos.get(m, 0)
         mesas.append(d)
     r = {"qtd_mesas": qtd, "mesas": mesas, "ocupadas": len(abertas),
-         "total": sum(x["total"] for x in abertas.values())}
-    return r if ctx.admin else sem_valores(r)
+         "total": sum(max(0, x["falta"]) for x in abertas.values())}  # o que ainda há a receber
+    if ctx.admin:
+        return r
+    if ctx.caixa:  # vê o valor de cada comanda, não a soma do restaurante
+        r.pop("total")
+        return r
+    return sem_valores(r)
 
 
 @rota("GET", "/api/contas/{id}", "logado")
@@ -1172,32 +1304,54 @@ def api_conta(ctx, id):
     exigir(ctx.admin or c["status"] == "aberta", "Conta já fechada: somente o administrador.", 403)
     r = resumo_conta(ctx.con, c)
     r["pagamento"] = c["pagamento"]
-    r["vendas"] = vendas_com_itens(ctx.con, "v.conta_id=?", [id], ctx.admin)
+    r["vendas"] = vendas_com_itens(ctx.con, "v.conta_id=?", [id], ctx.admin or ctx.caixa)
+    r["trocas"] = linhas(ctx.con.execute(
+        """SELECT t.de, t.para, t.data_hora, u.nome usuario FROM trocas_mesa t JOIN usuarios u ON u.id=t.usuario_id
+           WHERE t.conta_id=? ORDER BY t.id""", (id,)))
     # forma de pagamento que o cliente indicou ao pedir pelo cardápio
     s = ctx.con.execute("SELECT pagamento FROM pedidos p WHERE venda_id IN (SELECT id FROM vendas WHERE conta_id=?) "
                         "ORDER BY id DESC LIMIT 1", (id,)).fetchone()
     r["pagamento_sugerido"] = s["pagamento"] if s else ""
-    return r if ctx.admin else sem_valores(r)
+    r["pagamentos"] = linhas(ctx.con.execute(
+        """SELECT g.*, u.nome usuario, e.nome estornado_por_nome FROM pagamentos_conta g
+           JOIN usuarios u ON u.id=g.usuario_id LEFT JOIN usuarios e ON e.id=g.estornado_por
+           WHERE g.conta_id=? ORDER BY g.id""", (id,)))
+    if ctx.admin:
+        return r
+    return sem_valores(r, CAMPOS_CUSTO) if ctx.caixa else sem_valores(r)
 
 
-@rota("POST", "/api/contas/{id}/fechar", "admin")
+@rota("POST", "/api/contas/{id}/fechar", "cobranca")
 def api_conta_fechar(ctx, id):
     c = ctx.con.execute("SELECT * FROM contas WHERE id=?", (id,)).fetchone()
     exigir(c, "Conta não encontrada.", 404)
     exigir(c["status"] == "aberta", "Esta conta já foi fechada.")
+    antecipados = pagamentos_ativos(ctx.con, id)
+    falta = total_conta(ctx.con, id) - sum(p["valor"] for p in antecipados)
     pagamento = ctx.body.get("pagamento")
-    exigir(pagamento in PAGAMENTOS, "Escolha a forma de pagamento.")
+    if not antecipados or falta:  # com tudo pago antes, não há o que escolher
+        exigir(pagamento in PAGAMENTOS, "Escolha a forma de pagamento.")
     if c["mesa"].isdigit():
         novos = [p for p in ctx.con.execute("SELECT mesa FROM pedidos WHERE status='novo' AND tipo='mesa'")
                  if numero_mesa(p["mesa"]) == c["mesa"]]
-        exigir(not novos, "Há pedido novo desta mesa aguardando. Confirme ou recuse em Pedidos antes de fechar.")
+        exigir(not novos, "Há pedido novo desta mesa aguardando. É preciso confirmar ou recusar em Pedidos antes de fechar.")
     exigir(not ctx.con.execute(
         "SELECT 1 FROM erros_pedido e JOIN vendas v ON v.id=e.venda_id WHERE v.conta_id=? AND e.status='pendente'", (id,)
     ).fetchone(), "Há um pedido errado desta mesa aguardando sua confirmação. Resolva antes de fechar.")
     if "total_conferido" in ctx.body:
         atual = ctx.con.execute("SELECT COALESCE(SUM(total),0) FROM vendas WHERE conta_id=? AND status='ok'", (id,)).fetchone()[0]
         exigir(ctx.body["total_conferido"] == atual, "A conta mudou enquanto você fechava. Confira o novo total e confirme de novo.")
+    if "pago_conferido" in ctx.body:
+        exigir(ctx.body["pago_conferido"] == sum(p["valor"] for p in antecipados),
+               "Entrou ou saiu um pagamento enquanto você fechava. Confira de novo.")
     ts = agora()
+    pagamento_conta = pagamento
+    if antecipados:
+        if falta:  # recebe o restante, ou registra a devolução do que sobrou
+            registrar_pagamento(ctx.con, id, falta, pagamento, "fechamento" if falta > 0 else "devolucao", ctx.usuario["id"], ts)
+        formas = list(dict.fromkeys(p["forma"] for p in pagamentos_ativos(ctx.con, id) if p["valor"] > 0))
+        pagamento_conta = " + ".join(formas)
+        pagamento = formas[0] if len(formas) == 1 else PAGAMENTO_MISTO
     ctx.con.execute("UPDATE vendas SET pagamento=? WHERE conta_id=? AND status='ok' AND pagamento=?",
                     (pagamento, id, PAGAMENTO_ABERTO))
     ctx.con.execute("UPDATE vendas SET entregue_em=?, entregue_por=? WHERE conta_id=? AND status='ok' AND entregue_em IS NULL",
@@ -1208,12 +1362,121 @@ def api_conta_fechar(ctx, id):
         (pagamento, ts, id))
     total = ctx.con.execute("SELECT COALESCE(SUM(total),0) FROM vendas WHERE conta_id=? AND status='ok'", (id,)).fetchone()[0]
     ctx.con.execute("UPDATE contas SET status='fechada', fechada_em=?, fechada_por=?, pagamento=?, total=? WHERE id=?",
-                    (ts, ctx.usuario["id"], pagamento, total, id))
+                    (ts, ctx.usuario["id"], pagamento_conta, total, id))
     ctx.con.commit()
     return {"ok": True, "total": total}
 
 
-@rota("POST", "/api/vendas/{id}/entregar", "logado")
+# ---- pagamento antecipado (a mesa continua aberta)
+def registrar_pagamento(con, conta_id, valor, forma, tipo, usuario_id, ts):
+    con.execute("INSERT INTO pagamentos_conta (conta_id, valor, forma, tipo, data_hora, usuario_id) VALUES (?,?,?,?,?,?)",
+                (conta_id, valor, forma, tipo, ts, usuario_id))
+
+
+@rota("POST", "/api/contas/{id}/pagamentos", "cobranca")
+def api_conta_pagar(ctx, id):
+    c = ctx.con.execute("SELECT * FROM contas WHERE id=?", (id,)).fetchone()
+    exigir(c, "Conta não encontrada.", 404)
+    exigir(c["status"] == "aberta", "Esta conta já foi fechada.")
+    forma = ctx.body.get("pagamento")
+    exigir(forma in PAGAMENTOS, "Escolha a forma de pagamento.")
+    pago = sum(p["valor"] for p in pagamentos_ativos(ctx.con, id))
+    if "pago_conferido" in ctx.body:
+        exigir(ctx.body["pago_conferido"] == pago, "Já entrou outro pagamento nesta conta. Confira antes de registrar.")
+    falta = total_conta(ctx.con, id) - pago
+    exigir(falta > 0, "Não há valor em aberto nesta conta.")
+    valor = inteiro(ctx.body.get("valor"), "valor", 1)
+    exigir(valor <= falta, f"O valor é maior do que falta pagar (R$ {reais(falta)}).")
+    registrar_pagamento(ctx.con, id, valor, forma, "antecipado", ctx.usuario["id"], agora())
+    ctx.con.commit()
+    return {"ok": True, "falta": falta - valor}
+
+
+@rota("POST", "/api/contas/{id}/pagamentos/{pid}/estornar", "admin")
+def api_conta_estornar(ctx, id, pid):
+    """Desfaz um pagamento lançado errado; fica registrado quem desfez e por quê."""
+    exigir(conta_aberta(ctx.con, id), "Esta conta já foi fechada.")
+    g = ctx.con.execute("SELECT * FROM pagamentos_conta WHERE id=? AND conta_id=?", (pid, id)).fetchone()
+    exigir(g, "Pagamento não encontrado.", 404)
+    exigir(not g["estornado_em"], "Este pagamento já foi desfeito.")
+    motivo = texto(ctx.body.get("motivo"), "o motivo", maximo=160)
+    ctx.con.execute("UPDATE pagamentos_conta SET estornado_em=?, estornado_por=?, motivo_estorno=? WHERE id=?",
+                    (agora(), ctx.usuario["id"], motivo, pid))
+    liberar_conta_vazia(ctx.con, id, ctx.usuario["id"])
+    ctx.con.commit()
+    return {"ok": True}
+
+
+# ---- nome do cliente e troca de mesa
+def nome_cliente(v):
+    return texto(v, "", obrigatorio=False, maximo=30)
+
+
+@rota("PUT", "/api/contas/{id}/cliente", "pedidos")
+def api_conta_cliente(ctx, id):
+    c = ctx.con.execute("SELECT * FROM contas WHERE id=?", (id,)).fetchone()
+    exigir(c, "Conta não encontrada.", 404)
+    exigir(c["status"] == "aberta", "Esta conta já foi fechada.")
+    ctx.con.execute("UPDATE contas SET cliente=? WHERE id=?", (nome_cliente(ctx.body.get("cliente")), id))
+    ctx.con.commit()
+    return {"ok": True}
+
+
+@rota("POST", "/api/contas/{id}/transferir", "pedidos")
+def api_conta_transferir(ctx, id):
+    """Leva a conta inteira (pedidos, nome e tempo de mesa) para uma mesa livre."""
+    c = ctx.con.execute("SELECT * FROM contas WHERE id=?", (id,)).fetchone()
+    exigir(c, "Conta não encontrada.", 404)
+    exigir(c["status"] == "aberta", "Esta conta já foi fechada.")
+    qtd = int(cfg(ctx.con, "qtd_mesas") or 10)
+    destino = str(inteiro(ctx.body.get("mesa_num"), "mesa", 1, qtd))
+    origem = c["mesa"]
+    exigir(destino != origem, "O cliente já está nessa mesa.")
+    exigir(not ctx.con.execute("SELECT 1 FROM contas WHERE mesa=? AND status='aberta'", (destino,)).fetchone(),
+           f"A Mesa {destino} está ocupada. Escolha uma mesa livre.")
+    novos = ctx.con.execute("SELECT id, mesa FROM pedidos WHERE status='novo' AND tipo='mesa'").fetchall()
+    exigir(not any(numero_mesa(p["mesa"]) == destino for p in novos),
+           f"A Mesa {destino} tem pedido do cardápio aguardando confirmação. Escolha outra.")
+    ts = agora()
+    cliente = c["cliente"] or ("" if origem.isdigit() else origem.removeprefix("Balcão: ")[:30])
+    ctx.con.execute("UPDATE contas SET mesa=?, cliente=? WHERE id=?", (destino, cliente, id))
+    ctx.con.execute("UPDATE vendas SET mesa=? WHERE conta_id=?", (destino, id))
+    ctx.con.execute("""UPDATE pedidos SET mesa=?, tipo='mesa', atualizado_em=?
+                       WHERE venda_id IN (SELECT id FROM vendas WHERE conta_id=?)""", (destino, ts, id))
+    if origem.isdigit():  # pedido feito pelo QR Code e ainda não confirmado vai junto
+        for p in novos:
+            if numero_mesa(p["mesa"]) == origem:
+                ctx.con.execute("UPDATE pedidos SET mesa=?, atualizado_em=? WHERE id=?", (destino, ts, p["id"]))
+    ctx.con.execute("INSERT INTO trocas_mesa (conta_id, de, para, usuario_id, data_hora) VALUES (?,?,?,?,?)",
+                    (id, origem, destino, ctx.usuario["id"], ts))
+    ctx.con.commit()
+    return {"ok": True, "mesa": destino, "impressao": imprimir_troca(ctx.con, id, origem, destino, ctx.usuario["nome"])}
+
+
+def imprimir_troca(con, conta_id, de, para, quem):
+    """Avisa no papel a cozinha e o bar, quando há pedido ainda não entregue."""
+    try:
+        c = cfg(con)
+        if c.get("imp_auto") != "1" or not impressora_em_uso(c):
+            return None
+        falta = con.execute(
+            """SELECT i.quantidade, i.nome, v.setor FROM venda_itens i JOIN vendas v ON v.id=i.venda_id
+               WHERE v.conta_id=? AND v.status='ok' AND v.entregue_em IS NULL ORDER BY v.setor DESC, i.id""",
+            (conta_id,)).fetchall()
+        if not falta:
+            return None
+        cliente = con.execute("SELECT cliente FROM contas WHERE id=?", (conta_id,)).fetchone()["cliente"]
+        itens = [{"quantidade": i["quantidade"], "nome": i["nome"], "setor": SETORES_PEDIDO.get(i["setor"], "")}
+                 for i in falta]
+        return imprimir_depois(c, [IMP.montar_troca(
+            {"loja": c["nome"], "de": rotulo_mesa(de), "para": rotulo_mesa(para), "cliente": cliente,
+             "quem": quem, "data_hora": _data_br(agora()), "itens": itens}, int(c.get("imp_colunas") or 48))])
+    except Exception as e:
+        print("Aviso de troca de mesa:", repr(e))
+        return {"ok": False, "erro": "A mesa foi trocada, mas o aviso não foi impresso."}
+
+
+@rota("POST", "/api/vendas/{id}/entregar", "pedidos")
 def api_venda_entregar(ctx, id):
     """'Dar baixa': marca o pedido como entregue ao cliente (não recebe pagamento nem fecha a mesa)."""
     v = ctx.con.execute("SELECT * FROM vendas WHERE id=?", (id,)).fetchone()
@@ -1257,13 +1520,13 @@ def api_mesas_historico(ctx):
 def api_exportar_mesas(ctx):
     ini = data_valida(ctx.q.get("de"), hoje())
     fim = data_valida(ctx.q.get("ate"), hoje())
-    dados = [[c["rotulo"], c["aberta_em"], c["fechada_em"], c["minutos"], reais(c["total"]), c["pagamento"],
+    dados = [[c["rotulo"], c["cliente"], c["aberta_em"], c["fechada_em"], c["minutos"], reais(c["total"]), c["pagamento"],
               c["aberta_por_nome"] or "", c["fechada_por_nome"] or ""] for c in historico_mesas(ctx.con, ini, fim)["contas"]]
-    return csv_resposta(f"mesas_{ini}_a_{fim}.csv", ["Mesa", "Aberta em", "Fechada em", "Minutos ocupada", "Valor",
+    return csv_resposta(f"mesas_{ini}_a_{fim}.csv", ["Mesa", "Cliente", "Aberta em", "Fechada em", "Minutos ocupada", "Valor",
                                                      "Pagamento", "Aberta por", "Fechada por"], dados)
 
 
-@rota("GET", "/api/cardapio-link", "logado")
+@rota("GET", "/api/cardapio-link", "pedidos")
 def api_cardapio_link(ctx):
     c = cfg(ctx.con)
     t = TUNEL.status()
@@ -1322,9 +1585,11 @@ def folha_venda(con, venda_id, colunas, valores=True):
                     (venda_id,)).fetchone()
     exigir(v, "Venda não encontrada.", 404)
     mesa = (v["mesa"] or "").strip()
+    conta = con.execute("SELECT cliente FROM contas WHERE id=?", (v["conta_id"],)).fetchone()
     d = {"loja": cfg(con, "nome"), "numero": f"Venda nº {v['id']}", "data_hora": _data_br(v["data_hora"]),
          "atendente": v["vendedor"], "destaque": f"Mesa {mesa}" if mesa.isdigit() else mesa,
-         "itens": linhas(con.execute("SELECT * FROM venda_itens WHERE venda_id=? ORDER BY id", (venda_id,))),
+         "setor": SETORES_PEDIDO.get(v["setor"], ""), "cliente": conta["cliente"] if conta else "",
+         "itens": itens_com_setor(con, "venda_itens", "venda_id", venda_id),
          "taxa": v["taxa_entrega"], "desconto": v["desconto"], "total": v["total"],
          "pagamento": "" if v["pagamento"] == PAGAMENTO_BRINDE else v["pagamento"],
          "observacao": v["observacao"], "brinde_motivo": v["brinde_motivo"],
@@ -1333,6 +1598,8 @@ def folha_venda(con, venda_id, colunas, valores=True):
         p = con.execute("SELECT * FROM pedidos WHERE id=?", (v["pedido_id"],)).fetchone()
         if p and p["origem"] == "cardapio":
             d.update(dados_pedido(con, p))
+            if conta and conta["cliente"]:
+                d["cliente"] = conta["cliente"]
     d["sem_valores"] = not valores
     return IMP.montar_comanda(d, colunas)
 
@@ -1347,8 +1614,10 @@ def folha_conta(con, conta_id, colunas):
            JOIN vendas v ON v.id=i.venda_id WHERE v.conta_id=? AND v.status='ok'
            GROUP BY i.nome, i.preco_unit, i.brinde ORDER BY MIN(i.id)""", (conta_id,)))
     fim = c["fechada_em"] or agora()
+    pago = sum(p["valor"] for p in pagamentos_ativos(con, conta_id)) if c["status"] == "aberta" else 0
     return IMP.montar_comanda({
-        "loja": cfg(con, "nome"), "titulo": "CONTA", "destaque": rotulo_mesa(c["mesa"]),
+        "pago": pago,
+        "loja": cfg(con, "nome"), "titulo": "CONTA", "destaque": rotulo_mesa(c["mesa"]), "cliente": c["cliente"],
         "numero": f"Conta nº {c['id']}", "data_hora": _data_br(fim),
         "observacao": f"Mesa aberta às {c['aberta_em'][11:16]} ({minutos_entre(c['aberta_em'], fim)} min)",
         "itens": itens, "desconto": sum(v["desconto"] for v in vendas),
@@ -1363,7 +1632,8 @@ def dados_pedido(con, p):
             "destaque": f"Mesa {p['mesa']}" if p["tipo"] == "mesa" else tipo,
             "cliente": p["cliente_nome"], "telefone": p["telefone"], "endereco": p["endereco"],
             "referencia": p["referencia"], "observacao": p["observacao"], "troco_para": p["troco_para"],
-            "itens": linhas(con.execute("SELECT * FROM pedido_itens WHERE pedido_id=? ORDER BY id", (p["id"],)))}
+            "setor": SETORES_PEDIDO.get(p["setor"], ""),
+            "itens": itens_com_setor(con, "pedido_itens", "pedido_id", p["id"])}
 
 
 def folha_pedido(con, pedido_id, colunas, valores=True):
@@ -1401,13 +1671,30 @@ def enviar_impressora(c, folha, nome=None):
     return dict(res) or {"ok": False, "erro": "A impressora está demorando a responder. Confira se está ligada e com papel."}
 
 
-def impressao_automatica(con, venda_id):
-    """Comanda logo após a venda. Nunca atrapalha a venda, mesmo se a impressora falhar."""
+def imprimir_depois(c, folhas):
+    """As comandas são montadas agora e enviadas depois que o banco é liberado, para uma impressora
+    lenta ou sem papel não travar os outros aparelhos. Retorna a função que envia."""
+    nome = impressora_em_uso(c)
+
+    def enviar():
+        r = None
+        for folha in folhas:
+            r = enviar_impressora(c, folha, nome)
+            if not r["ok"]:
+                break
+        return r
+
+    return enviar
+
+
+def impressao_automatica(con, *venda_ids):
+    """Comandas logo após a venda (uma para a cozinha e outra para o bar).
+    Nunca atrapalha a venda, mesmo se a impressora falhar."""
     try:
         c = cfg(con)
         if c.get("imp_auto") != "1" or not impressora_em_uso(c):
             return None
-        return enviar_impressora(c, folha_venda(con, venda_id, int(c.get("imp_colunas") or 48)))
+        return imprimir_depois(c, [folha_venda(con, v, int(c.get("imp_colunas") or 48)) for v in venda_ids])
     except Exception as e:
         print("Impressão automática:", repr(e))
         return {"ok": False, "erro": "A venda foi registrada, mas a comanda não foi impressa."}
@@ -1443,7 +1730,7 @@ def api_impressora_salvar(ctx):
     return {"ok": True}
 
 
-@rota("POST", "/api/impressora/teste", "admin")
+@rota("POST", "/api/impressora/teste", "admin", trava=False)
 def api_impressora_teste(ctx):
     c = cfg(ctx.con)
     nome = impressora_em_uso(c)
@@ -1453,7 +1740,7 @@ def api_impressora_teste(ctx):
     return {"ok": True, "impressora": nome}
 
 
-@rota("POST", "/api/imprimir", "logado")
+@rota("POST", "/api/imprimir", "logado", trava=False)
 def api_imprimir(ctx):
     c = cfg(ctx.con)
     exigir(impressora_em_uso(c), "Nenhuma impressora configurada no computador do caixa.")
@@ -1462,10 +1749,13 @@ def api_imprimir(ctx):
     colunas = int(c["imp_colunas"])
     tabela = {"venda": "vendas", "pedido": "pedidos", "erro": "erros_pedido", "conta": "contas"}.get(tipo)
     exigir(tabela, "Tipo de impressão inválido.")
-    exigir(ctx.admin or tipo in ("venda", "pedido"), "Somente o administrador pode imprimir este documento.", 403)
+    if ctx.caixa:
+        exigir(tipo == "conta" and conta_aberta(ctx.con, ident), "A cobrança imprime somente contas abertas.", 403)
+    else:
+        exigir(ctx.admin or tipo in ("venda", "pedido"), "Somente o administrador pode imprimir este documento.", 403)
     reg = ctx.con.execute(f"SELECT * FROM {tabela} WHERE id=?", (ident,)).fetchone()
     exigir(reg, "Registro não encontrado.", 404)
-    exigir(ctx.admin or tipo == "pedido" or reg["data"] == hoje() or conta_aberta(ctx.con, reg["conta_id"]),
+    exigir(ctx.admin or tipo in ("pedido", "conta") or reg["data"] == hoje() or conta_aberta(ctx.con, reg["conta_id"]),
            "Registros de outros dias: somente o administrador.", 403)
     if tipo == "venda":
         folha = folha_venda(ctx.con, ident, colunas, ctx.admin)
@@ -1506,12 +1796,13 @@ def criar_venda(con, usuario_id, linhas_venda, pagamento, mesa="", obs="", desco
             total += preco * qtd
     exigir(desconto <= total, "O desconto não pode ser maior que o total.")
     tem_brinde = any(l[3] for l in linhas_venda)
+    setores = {setor_do_pedido(l[0]) for l in linhas_venda}
     ts = agora()
     cur = con.execute(
         """INSERT INTO vendas (data_hora, data, usuario_id, mesa, observacao, pagamento, total, desconto,
-           taxa_entrega, origem, pedido_id, brinde_motivo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+           taxa_entrega, origem, pedido_id, brinde_motivo, setor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (ts, ts[:10], usuario_id, mesa, obs, pagamento, total - desconto + taxa, desconto, taxa, origem, pedido_id,
-         brinde_motivo if tem_brinde else None),
+         brinde_motivo if tem_brinde else None, setores.pop() if len(setores) == 1 else ""),
     )
     vid = cur.lastrowid
     for p, qtd, preco, brinde in linhas_venda:
@@ -1651,7 +1942,7 @@ def buscar_erros(con, where, args, admin):
     return erros
 
 
-@rota("POST", "/api/vendas/{id}/erro", "logado")
+@rota("POST", "/api/vendas/{id}/erro", "pedidos")
 def api_erro_criar(ctx, id):
     v = ctx.con.execute("SELECT * FROM vendas WHERE id=?", (id,)).fetchone()
     exigir(v, "Venda não encontrada.", 404)
@@ -1740,7 +2031,7 @@ def api_exportar_descartes(ctx):
                          "Valor de venda", "Motivo", "Informado por", "Situação", "Resolvido por", "Resposta"], dados)
 
 
-@rota("POST", "/api/vendas", "logado")
+@rota("POST", "/api/vendas", "pedidos")
 def api_venda_criar(ctx):
     b = ctx.body
     itens = b.get("itens") or []
@@ -1789,17 +2080,35 @@ def api_venda_criar(ctx):
     else:
         pagamento = b.get("pagamento")
         exigir(pagamento in PAGAMENTOS, "Escolha a forma de pagamento.")
-    vid, total = criar_venda(ctx.con, ctx.usuario["id"], linhas_venda, pagamento, mesa, obs, desconto,
-                             brinde_motivo=brinde_motivo)
-    if destino:
-        ctx.con.execute("UPDATE vendas SET conta_id=? WHERE id=?", (obter_conta(ctx.con, destino, ctx.usuario["id"]), vid))
-        pedido_id = criar_pedido_equipe(ctx.con, vid)
-    else:  # venda de balcão paga na hora (administrador): já sai entregue
+    exigir(desconto <= sum(l[2] * l[1] for l in linhas_venda if not l[3]), "O desconto não pode ser maior que o total.")
+    vendas = []
+    if destino:  # vai para uma conta: um pedido para a cozinha e outro para o bar
+        grupos = por_setor(linhas_venda, lambda l: l[0])
+        obs_bar = texto(b.get("observacao_bar"), "", obrigatorio=False, maximo=200)
+        conta_id = obter_conta(ctx.con, destino, ctx.usuario["id"])
+        if destino.isdigit() and nome_cliente(b.get("cliente")):
+            ctx.con.execute("UPDATE contas SET cliente=? WHERE id=?", (nome_cliente(b.get("cliente")), conta_id))
+        falta_desconto = desconto
+        for setor, linhas_setor in grupos.items():
+            cobrado = sum(l[2] * l[1] for l in linhas_setor if not l[3])
+            parte = min(falta_desconto, cobrado)
+            falta_desconto -= parte
+            pag = PAGAMENTO_BRINDE if all(l[3] for l in linhas_setor) else PAGAMENTO_ABERTO
+            obs_setor = obs_bar if setor == "bar" and len(grupos) > 1 else obs
+            vid, total = criar_venda(ctx.con, ctx.usuario["id"], linhas_setor, pag, mesa, obs_setor, parte,
+                                     brinde_motivo=brinde_motivo)
+            ctx.con.execute("UPDATE vendas SET conta_id=? WHERE id=?", (conta_id, vid))
+            vendas.append({"id": vid, "setor": setor, "total": total, "observacao": obs_setor,
+                           "pedido_id": criar_pedido_equipe(ctx.con, vid)})
+    else:  # venda de balcão paga na hora (administrador): um recibo só, já sai entregue
+        vid, total = criar_venda(ctx.con, ctx.usuario["id"], linhas_venda, pagamento, mesa, obs, desconto,
+                                 brinde_motivo=brinde_motivo)
         ctx.con.execute("UPDATE vendas SET entregue_em=data_hora, entregue_por=usuario_id WHERE id=?", (vid,))
+        vendas.append({"id": vid, "setor": "", "total": total, "observacao": obs, "pedido_id": None})
     ctx.con.commit()
-    r = {"ok": True, "id": vid, "total": total, "pagamento": pagamento, "mesa": mesa,
-         "pedido_id": pedido_id if destino else None,
-         "impressao": impressao_automatica(ctx.con, vid)}
+    r = {"ok": True, "id": vendas[0]["id"], "total": sum(v["total"] for v in vendas), "pagamento": pagamento,
+         "mesa": mesa, "pedido_id": vendas[-1]["pedido_id"], "vendas": vendas,
+         "impressao": impressao_automatica(ctx.con, *[v["id"] for v in vendas])}
     return r if ctx.admin else sem_valores(r)
 
 
@@ -1816,7 +2125,7 @@ def api_vendas_hoje(ctx):
     return buscar_vendas(ctx.con, hoje(), hoje(), ctx.admin)
 
 
-@rota("GET", "/api/vendas/{id}", "logado")
+@rota("GET", "/api/vendas/{id}", "pedidos")
 def api_venda_ver(ctx, id):
     v = ctx.con.execute("SELECT data FROM vendas WHERE id=?", (id,)).fetchone()
     exigir(v, "Venda não encontrada.", 404)
@@ -1839,7 +2148,7 @@ def exigir_pode_cancelar(ctx, venda_id):
     if ctx.admin:
         return
     v = ctx.con.execute(
-        """SELECT v.entregue_em, v.pagamento, v.data, c.status conta, p.status pedido FROM vendas v
+        """SELECT v.entregue_em, v.pagamento, v.data, v.total, v.conta_id, c.status conta, p.status pedido FROM vendas v
            LEFT JOIN contas c ON c.id=v.conta_id LEFT JOIN pedidos p ON p.id=v.pedido_id WHERE v.id=?""",
         (venda_id,)).fetchone()
     exigir(v, "Pedido não encontrado.", 404)
@@ -1847,9 +2156,12 @@ def exigir_pode_cancelar(ctx, venda_id):
            "Pedido já entregue: somente o administrador pode cancelar.", 403)
     exigir(v["conta"] == "aberta" or (v["conta"] is None and v["pedido"] is not None),
            "Pedido já pago ou fechado: somente o administrador pode cancelar.", 403)
+    pago = sum(p["valor"] for p in pagamentos_ativos(ctx.con, v["conta_id"]))
+    exigir(not pago or total_conta(ctx.con, v["conta_id"]) - v["total"] >= pago,
+           "Este pedido já foi pago antecipado: somente o administrador pode cancelar.", 403)
 
 
-@rota("POST", "/api/vendas/{id}/cancelar", "logado")
+@rota("POST", "/api/vendas/{id}/cancelar", "pedidos")
 def api_venda_cancelar(ctx, id):
     motivo = texto(ctx.body.get("motivo"), "a justificativa do cancelamento")
     exigir(len(motivo) >= 4, "Explique o motivo do cancelamento.")
@@ -1918,7 +2230,7 @@ def api_pedido_criar(ctx):
     exigir(not LIMITE_PEDIDO.excedeu(ctx.ip), "Você fez muitos pedidos em pouco tempo. Aguarde alguns minutos ou fale com a gente.", 429)
     c = cfg(ctx.con)
     b = ctx.body
-    exigir(c["loja_aberta"] == "1", "No momento não estamos recebendo pedidos pelo cardápio.")
+    exigir(c["loja_aberta"] == "1", "No momento não estamos recebendo pedidos pelo cardápio. Peça a um atendente.")
     tipo = b.get("tipo")
     exigir(tipo in TIPOS_PEDIDO, "Escolha como deseja receber o pedido.")
     exigir(c.get(f"aceita_{tipo}") == "1", f"No momento não estamos aceitando pedidos de {TIPOS_PEDIDO[tipo].lower()}.")
@@ -1992,17 +2304,34 @@ def api_pedido_criar(ctx):
 
 def pedido_completo(con, p, publico=False):
     d = dict(p)
-    d["itens"] = linhas(con.execute(
-        "SELECT produto_id, nome, quantidade, preco_unit, observacao FROM pedido_itens WHERE pedido_id=? ORDER BY id", (p["id"],)
-    ))
+    d["itens"] = [{k: i[k] for k in ("produto_id", "nome", "quantidade", "preco_unit", "observacao", "setor")}
+                  for i in itens_com_setor(con, "pedido_itens", "pedido_id", p["id"])]
+    conta = con.execute("SELECT c.id, c.cliente FROM vendas v JOIN contas c ON c.id=v.conta_id WHERE v.id=?",
+                        (p["venda_id"],)).fetchone()
+    d["cliente_mesa"] = conta["cliente"] if conta else ""
+    troca_mesa = conta and con.execute("SELECT de FROM trocas_mesa WHERE conta_id=? ORDER BY id DESC LIMIT 1",
+                                       (conta["id"],)).fetchone()
+    d["veio_de"] = rotulo_mesa(troca_mesa["de"]) if troca_mesa else ""
     d["status_rotulo"] = rotulo_status(p["status"], p["tipo"])
     d["tipo_rotulo"] = TIPOS_PEDIDO.get(p["tipo"], p["tipo"])
     if p["origem"] == "equipe" and p["tipo"] == "retirada":
         d["tipo_rotulo"] = "Balcão / viagem"
     if publico:
-        for k in ("ip", "atendido_por", "venda_id"):
+        for k in ("ip", "atendido_por", "venda_id", "cliente_mesa", "veio_de", "grupo"):
             d.pop(k, None)
     return d
+
+
+def juntar_partes(d, partes):
+    ativas = [x for x in partes if x["status"] != "cancelado"]
+    base = ativas or partes
+    d["itens"] = [i for x in base for i in x["itens"]]
+    for k in ("subtotal", "taxa_entrega", "total"):
+        d[k] = sum(x[k] for x in base)
+    atrasada = min(base, key=lambda x: STATUS_PEDIDO.index(x["status"]))
+    for k in ("status", "status_rotulo", "motivo"):
+        d[k] = atrasada[k]
+    d["atualizado_em"] = max(x["atualizado_em"] for x in partes)
 
 
 @rota("GET", "/api/publico/pedidos/{codigo}")
@@ -2010,14 +2339,17 @@ def api_pedido_acompanhar(ctx, codigo):
     p = ctx.con.execute("SELECT * FROM pedidos WHERE codigo=?", (codigo,)).fetchone()
     exigir(p, "Pedido não encontrado.", 404)
     d = pedido_completo(ctx.con, p, publico=True)
+    partes = ctx.con.execute("SELECT * FROM pedidos WHERE grupo=? ORDER BY id", (p["id"],)).fetchall()
+    if partes:  # o cliente acompanha como um pedido só, mesmo separado entre cozinha e bar
+        juntar_partes(d, [d] + [pedido_completo(ctx.con, x, publico=True) for x in partes])
     c = cfg(ctx.con)
     d["loja"] = {"nome": c["nome"], "whatsapp": c["whatsapp"], "tempo_preparo": c["tempo_preparo"], "endereco": c["endereco"]}
-    if p["pagamento"] == "PIX" and p["status"] != "cancelado":
+    if p["pagamento"] == "PIX" and d["status"] != "cancelado":
         d["pix"] = {"chave": c["pix_chave"], "nome": c["pix_nome"]}
     return d
 
 
-@rota("GET", "/api/pedidos", "logado")
+@rota("GET", "/api/pedidos", "pedidos")
 def api_pedidos(ctx):
     filtro = ctx.q.get("filtro", "abertos")
     if filtro == "abertos":
@@ -2045,7 +2377,68 @@ def api_pedidos_resumo(ctx):
             "rev": f"{REVISAO[0]}-{REVISAO[1]}"}
 
 
-@rota("POST", "/api/pedidos/{id}/status", "logado")
+def separar_pedido_mesa(con, p, setores):
+    """Pedido do cardápio para a mesa com comida e bebida: o primeiro setor fica no pedido original
+    e os outros viram pedidos ligados a ele. Retorna [(pedido_id, setor)]."""
+    primeiro, *outros = setores
+    partes = [(p["id"], primeiro)]
+    if outros and p["troco_para"]:
+        con.execute("UPDATE pedidos SET troco_para=0, observacao=? WHERE id=?",
+                    (f"{p['observacao'] or ''} Troco para R$ {reais(p['troco_para'])}".strip(), p["id"]))
+    for setor in outros:
+        cur = con.execute(
+            """INSERT INTO pedidos (codigo, criado_em, data, atualizado_em, tipo, status, cliente_nome, telefone,
+               mesa, observacao, pagamento, subtotal, total, ip, origem, grupo)
+               SELECT ?, criado_em, data, atualizado_em, tipo, status, cliente_nome, telefone, mesa, observacao,
+               pagamento, 0, 0, ip, origem, id FROM pedidos WHERE id=?""", (secrets.token_urlsafe(9), p["id"]))
+        for i in setores[setor]:
+            con.execute("UPDATE pedido_itens SET pedido_id=? WHERE id=?", (cur.lastrowid, i["id"]))
+        partes.append((cur.lastrowid, setor))
+    for pid, setor in partes:
+        sub = sum(i["quantidade"] * i["preco_unit"] for i in setores[setor])
+        con.execute("UPDATE pedidos SET subtotal=?, total=?+taxa_entrega WHERE id=?", (sub, sub, pid))
+    return partes
+
+
+def confirmar_pedido(con, p, usuario_id):
+    """Transforma o pedido do cardápio em venda. Na mesa, separa cozinha e bar; retirada e entrega
+    seguem juntas (um pacote e um pagamento só). Retorna [(pedido_id, venda_id)]."""
+    itens = con.execute("SELECT * FROM pedido_itens WHERE pedido_id=? ORDER BY id", (p["id"],)).fetchall()
+    produtos = {i["produto_id"]: con.execute("SELECT * FROM produtos WHERE id=?", (i["produto_id"],)).fetchone()
+                for i in itens}
+    setores = por_setor(itens, lambda i: produtos[i["produto_id"]])
+    na_mesa = p["tipo"] == "mesa"
+    if na_mesa:
+        partes = separar_pedido_mesa(con, p, setores)
+        conta_id = obter_conta(con, numero_mesa(p["mesa"]), usuario_id)
+        con.execute("UPDATE contas SET cliente=? WHERE id=? AND cliente=''", (p["cliente_nome"][:30], conta_id))
+    else:
+        partes = [(p["id"], next(iter(setores)) if len(setores) == 1 else "")]
+    res = []
+    for pid, setor in partes:
+        parte = con.execute("SELECT * FROM pedidos WHERE id=?", (pid,)).fetchone()
+        agrup = {}
+        for i in con.execute("SELECT * FROM pedido_itens WHERE pedido_id=? ORDER BY id", (pid,)):
+            chave = (i["produto_id"], i["preco_unit"])
+            agrup[chave] = agrup.get(chave, 0) + i["quantidade"]
+        linhas_venda, reserva = [], {}
+        for (produto_id, preco), q in agrup.items():
+            linhas_venda.append((produtos[produto_id], q, preco))
+            reserva[produto_id] = reserva.get(produto_id, 0) + q
+        ident = f"{TIPOS_PEDIDO[p['tipo']]}: {p['cliente_nome']}"
+        vid, _ = criar_venda(
+            con, usuario_id, linhas_venda, PAGAMENTO_ABERTO if na_mesa else p["pagamento"],
+            numero_mesa(p["mesa"]) if na_mesa else ident[:30], f"Pedido online #{p['id']}",
+            0, parte["taxa_entrega"], f"app-{p['tipo']}", pid, reserva_ignorada=reserva,
+        )
+        if na_mesa:  # entra na conta da mesa; o pagamento é escolhido ao fechar
+            con.execute("UPDATE vendas SET conta_id=? WHERE id=?", (conta_id, vid))
+        con.execute("UPDATE pedidos SET venda_id=?, atendido_por=?, setor=? WHERE id=?", (vid, usuario_id, setor, pid))
+        res.append((pid, vid))
+    return res
+
+
+@rota("POST", "/api/pedidos/{id}/status", "pedidos")
 def api_pedido_status(ctx, id):
     p = ctx.con.execute("SELECT * FROM pedidos WHERE id=?", (id,)).fetchone()
     exigir(p, "Pedido não encontrado.", 404)
@@ -2068,37 +2461,15 @@ def api_pedido_status(ctx, id):
     exigir(novo != "novo", "Não é possível voltar o pedido para 'novo'.")
     exigir(STATUS_PEDIDO.index(novo) > STATUS_PEDIDO.index(atual), "Não é possível voltar a situação do pedido.")
     exigir(not (novo == "saiu" and p["tipo"] != "delivery"), "'Saiu para entrega' vale só para delivery.")
-    if atual == "novo":
-        itens = ctx.con.execute("SELECT * FROM pedido_itens WHERE pedido_id=?", (id,)).fetchall()
-        agrup = {}
-        for i in itens:
-            chave = (i["produto_id"], i["preco_unit"])
-            agrup[chave] = agrup.get(chave, 0) + i["quantidade"]
-        linhas_venda, reserva = [], {}
-        for (pid, preco), q in agrup.items():
-            prod = ctx.con.execute("SELECT * FROM produtos WHERE id=?", (pid,)).fetchone()
-            linhas_venda.append((prod, q, preco))
-            reserva[pid] = reserva.get(pid, 0) + q
-        if p["tipo"] == "mesa":
-            ident = f"Mesa {p['mesa']} (app)"
-        else:
-            ident = f"{TIPOS_PEDIDO[p['tipo']]}: {p['cliente_nome']}"
-        na_mesa = p["tipo"] == "mesa"
-        vid, _ = criar_venda(
-            ctx.con, ctx.usuario["id"], linhas_venda, PAGAMENTO_ABERTO if na_mesa else p["pagamento"],
-            numero_mesa(p["mesa"]) if na_mesa else ident[:30], f"Pedido online #{id}",
-            0, p["taxa_entrega"], f"app-{p['tipo']}", id, reserva_ignorada=reserva,
-        )
-        if na_mesa:  # entra na conta da mesa; o pagamento é escolhido ao fechar
-            ctx.con.execute("UPDATE vendas SET conta_id=? WHERE id=?",
-                            (obter_conta(ctx.con, numero_mesa(p["mesa"]), ctx.usuario["id"]), vid))
-        ctx.con.execute("UPDATE pedidos SET venda_id=?, atendido_por=? WHERE id=?", (vid, ctx.usuario["id"], id))
-    ctx.con.execute("UPDATE pedidos SET status=?, atualizado_em=? WHERE id=?", (novo, ts, id))
-    if novo == "entregue":  # dar baixa
-        ctx.con.execute("UPDATE vendas SET entregue_em=?, entregue_por=? WHERE pedido_id=? AND entregue_em IS NULL",
-                        (ts, ctx.usuario["id"], id))
+    vendas = confirmar_pedido(ctx.con, p, ctx.usuario["id"]) if atual == "novo" else []
+    ids = [pid for pid, _ in vendas] or [id]
+    for pid in ids:
+        ctx.con.execute("UPDATE pedidos SET status=?, atualizado_em=? WHERE id=?", (novo, ts, pid))
+        if novo == "entregue":  # dar baixa
+            ctx.con.execute("UPDATE vendas SET entregue_em=?, entregue_por=? WHERE pedido_id=? AND entregue_em IS NULL",
+                            (ts, ctx.usuario["id"], pid))
     ctx.con.commit()
-    return {"ok": True, "impressao": impressao_automatica(ctx.con, vid) if atual == "novo" else None}
+    return {"ok": True, "impressao": impressao_automatica(ctx.con, *[v for _, v in vendas]) if vendas else None}
 
 
 # ---- configurações da loja / internet (admin)
@@ -2199,8 +2570,120 @@ def api_despesa_excluir(ctx, id):
     return {"ok": True}
 
 
+# ---- calculadora de custos e preços
+CALC_PERCENTUAIS = ("perdas", "fixas", "impostos", "cartao", "margem")
+CALC_UNIDADES = ("kg", "g", "L", "ml", "un")
+
+
+def numero(v, nome, maximo=10_000_000):
+    try:
+        n = float(v or 0)
+    except (TypeError, ValueError):
+        raise ErroApi(400, f"Valor inválido para {nome}.")
+    exigir(0 <= n <= maximo, f"Valor inválido para {nome}.")  # também recusa NaN
+    return round(n, 4)
+
+
+def percentuais(b):
+    p = {k: numero(b.get(k), k, 99) for k in CALC_PERCENTUAIS}
+    return p
+
+
+def ficha_valida(b):
+    exigir(isinstance(b, dict), "Ficha inválida.")
+    itens = b.get("itens") or []
+    exigir(isinstance(itens, list) and len(itens) <= 60, "Ficha com itens demais.")
+    limpos = []
+    for i in itens:
+        exigir(isinstance(i, dict), "Item inválido.")
+        unidade, uso_unidade = i.get("unidade"), i.get("uso_unidade")
+        exigir(unidade in CALC_UNIDADES and uso_unidade in CALC_UNIDADES, "Unidade inválida.")
+        limpos.append({
+            "nome": texto(i.get("nome"), "", obrigatorio=False, maximo=60),
+            "qtd": numero(i.get("qtd"), "quantidade comprada"), "unidade": unidade,
+            "preco": inteiro(i.get("preco", 0), "preço pago", 0, 100_000_000),
+            "uso": numero(i.get("uso"), "quantidade usada"), "uso_unidade": uso_unidade,
+        })
+    rendimento = numero(b.get("rendimento"), "rendimento", 100_000)
+    exigir(rendimento > 0, "O rendimento precisa ser maior que zero.")
+    return {"itens": limpos, "rendimento": rendimento, "extras": inteiro(b.get("extras", 0), "outros custos", 0, 100_000_000),
+            **percentuais(b)}
+
+
+@rota("GET", "/api/calculadora", "admin")
+def api_calculadora(ctx):
+    c = cfg(ctx.con)
+    inicio = (datetime.now() - timedelta(days=29)).strftime("%Y-%m-%d")
+    receita = ctx.con.execute("SELECT COALESCE(SUM(total),0) FROM vendas WHERE status='ok' AND data>=?", (inicio,)).fetchone()[0]
+    despesas = ctx.con.execute("SELECT COALESCE(SUM(valor),0) FROM despesas WHERE data>=?", (inicio,)).fetchone()[0]
+    return {
+        "padrao": {k: float(c[f"calc_{k}"] or 0) for k in CALC_PERCENTUAIS},
+        "produtos": linhas(ctx.con.execute(
+            "SELECT id, nome, categoria, preco, custo FROM produtos WHERE ativo=1 ORDER BY categoria, nome")),
+        "fichas": {r["produto_id"]: json.loads(r["dados"]) for r in ctx.con.execute("SELECT * FROM fichas_custo")},
+        "ultimos_30_dias": {"receita": receita, "despesas": despesas},
+    }
+
+
+@rota("PUT", "/api/calculadora/padrao", "admin")
+def api_calculadora_padrao(ctx):
+    p = percentuais(ctx.body)
+    exigir(p["fixas"] + p["impostos"] + p["cartao"] + p["margem"] < 100,
+           "Despesas, impostos, cartão e lucro precisam somar menos de 100%.")
+    for k, v in p.items():
+        ctx.con.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES (?,?)", (f"calc_{k}", f"{v:g}"))
+    ctx.con.commit()
+    return {"ok": True}
+
+
+@rota("PUT", "/api/calculadora/ficha/{id}", "admin")
+def api_calculadora_ficha(ctx, id):
+    """Guarda a ficha do produto e, se pedido, leva o custo e/ou o preço calculado para o cadastro."""
+    exigir(ctx.con.execute("SELECT 1 FROM produtos WHERE id=?", (id,)).fetchone(), "Produto não encontrado.", 404)
+    ficha = ficha_valida(ctx.body.get("ficha"))
+    ctx.con.execute("INSERT OR REPLACE INTO fichas_custo (produto_id, dados, atualizado_em, usuario_id) VALUES (?,?,?,?)",
+                    (id, json.dumps(ficha, ensure_ascii=False), agora(), ctx.usuario["id"]))
+    for campo in ("custo", "preco"):
+        if ctx.body.get(campo) is not None:
+            ctx.con.execute(f"UPDATE produtos SET {campo}=? WHERE id=?",
+                            (inteiro(ctx.body[campo], campo.replace("preco", "preço"), 0, 100_000_000), id))
+    ctx.con.commit()
+    return {"ok": True}
+
+
 # ---- financeiro / apuração
 ROTULO_ORIGEM = {"balcao": "Balcão / garçom", "app-mesa": "App - mesa", "app-retirada": "App - retirada", "app-delivery": "App - delivery"}
+
+
+def formas_de_pagamento(con, ini, fim):
+    """[{pagamento, n, valor}] das vendas do período; a soma é sempre igual ao faturamento."""
+    contas = {}
+    for g in con.execute("SELECT conta_id, forma, SUM(valor) valor FROM pagamentos_conta WHERE estornado_em IS NULL "
+                         "GROUP BY conta_id, forma ORDER BY MIN(id)"):
+        contas.setdefault(g["conta_id"], []).append((g["forma"], g["valor"]))
+    soma = {}
+
+    def somar(forma, valor, vendas=0):
+        x = soma.setdefault(forma, {"pagamento": forma, "n": 0, "valor": 0})
+        x["valor"] += valor
+        x["n"] += vendas
+
+    for v in con.execute("SELECT pagamento, total, conta_id FROM vendas WHERE data BETWEEN ? AND ? AND status='ok'", (ini, fim)).fetchall():
+        partes = contas.get(v["conta_id"])
+        if not partes or not v["total"]:
+            somar(v["pagamento"], v["total"], 1)
+            continue
+        pago = sum(valor for _, valor in partes)
+        base = max(total_conta(con, v["conta_id"]), pago)
+        partes = partes + ([(PAGAMENTO_ABERTO, base - pago)] if base > pago else [])
+        principal = max(partes, key=lambda x: x[1])[0]
+        acumulado = anterior = 0
+        for forma, valor in partes:  # divide em centavos sem sobrar nem faltar
+            acumulado += valor
+            ate_aqui = round(v["total"] * acumulado / base) if base else v["total"]
+            somar(forma, ate_aqui - anterior, 1 if forma == principal else 0)
+            anterior = ate_aqui
+    return sorted((x for x in soma.values() if x["valor"] or x["n"]), key=lambda x: -x["valor"])
 
 
 def apuracao(con, ini, fim):
@@ -2226,10 +2709,10 @@ def apuracao(con, ini, fim):
     por_origem = linhas(c(f"SELECT origem, COUNT(*) n, SUM(total) valor FROM vendas v WHERE {ok} GROUP BY origem ORDER BY valor DESC", (ini, fim)))
     for o in por_origem:
         o["rotulo"] = ROTULO_ORIGEM.get(o["origem"], o["origem"])
+    formas = formas_de_pagamento(con, ini, fim)
     return {
         "de": ini, "ate": fim,
-        "a_receber": c(f"SELECT COALESCE(SUM(total),0) FROM vendas v WHERE {ok} AND v.pagamento=?",
-                       (ini, fim, PAGAMENTO_ABERTO)).fetchone()[0],
+        "a_receber": sum(x["valor"] for x in formas if x["pagamento"] == PAGAMENTO_ABERTO),
         "vendas": tot["n"], "receita": receita, "descontos": tot["descontos"], "taxas_entrega": tot["taxas"],
         "ticket_medio": round(receita / (tot["n"] - so_brinde)) if tot["n"] - so_brinde > 0 else 0,
         "brindes": {"vendas": br["vendas"], "quantidade": br["qtd"], "custo": br["custo"], "valor_tabela": br["valor"]},
@@ -2253,7 +2736,7 @@ def apuracao(con, ini, fim):
         "resultado": receita - cmv - perdas - desp,
         "margem": round((receita - cmv - perdas - desp) * 100 / receita, 1) if receita else 0,
         "por_origem": por_origem,
-        "por_pagamento": linhas(c(f"SELECT pagamento, COUNT(*) n, SUM(total) valor FROM vendas v WHERE {ok} GROUP BY pagamento ORDER BY valor DESC", (ini, fim))),
+        "por_pagamento": formas,
         "por_categoria": linhas(c(
             f"""SELECT i.categoria, SUM(i.quantidade) quantidade, SUM(i.quantidade*i.preco_unit) valor,
                 SUM(i.quantidade*i.custo_unit) custo FROM venda_itens i JOIN vendas v ON v.id=i.venda_id
@@ -3220,10 +3703,15 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 ctx.usuario = self._autenticar(ctx.con, ctx.token)
                 ctx.admin = bool(ctx.usuario and ctx.usuario["perfil"] == "admin")
+                ctx.caixa = bool(ctx.usuario and perfil_de(ctx.usuario) == "caixa")
                 if perfil and not ctx.usuario:
                     raise ErroApi(401, "Sua sessão expirou. Entre novamente.")
                 if perfil == "admin" and not ctx.admin:
                     raise ErroApi(403, "Acesso permitido somente ao administrador.")
+                if perfil == "pedidos" and ctx.caixa:
+                    raise ErroApi(403, "Seu acesso é só para cobrança: não lança nem altera pedidos.")
+                if perfil == "cobranca" and not (ctx.admin or ctx.caixa):
+                    raise ErroApi(403, "Somente a cobrança ou o administrador fecham a conta.")
                 if (perfil and ctx.usuario["trocar_senha"]
                         and fn not in (api_minha_senha, api_eu, api_logout)):
                     raise ErroApi(428, "Troque sua senha antes de continuar.")
@@ -3250,6 +3738,8 @@ class Handler(BaseHTTPRequestHandler):
                     _apagar(getattr(ctx, "upload_caminho", ""))
         if erro:
             return self._json(*erro)
+        if isinstance(res, dict) and callable(res.get("impressao")):  # imprime já fora da trava do banco
+            res["impressao"] = res["impressao"]()
         if isinstance(res, tuple) and res and res[0] == "imagem":
             return self._enviar(200, res[2], res[1], cache="private, max-age=3600")
         if isinstance(res, tuple) and res and res[0] == "arquivo":

@@ -1,0 +1,58 @@
+COMO LIGAR O DOMÍNIO reidatilapia.com.br AO SISTEMA
+====================================================
+
+Resultado: a equipe abre https://sistema.reidatilapia.com.br de qualquer
+lugar, e o endereço NUNCA MAIS muda (hoje o "link rápido" muda a cada
+reinício do computador).
+
+O sistema continua rodando no computador do caixa. Ele precisa ficar
+ligado, com o programa aberto e com internet.
+
+Situação conferida em 30/11/2026: o domínio usa os servidores DNS do
+registro.br e ainda não aponta para lugar nenhum.
+
+ANTES: troque as senhas fracas. Com endereço fixo na internet, qualquer
+pessoa consegue abrir a tela de login.
+
+
+PASSO 1 - Cloudflare (gratuita)
+   1. Crie sua conta em https://dash.cloudflare.com
+   2. "Add a domain" (Adicionar domínio) > reidatilapia.com.br > plano Free.
+   3. A Cloudflare mostra DOIS servidores DNS (nameservers). Copie.
+   Se você usa e-mail neste domínio, confira se os registros apareceram na
+   lista antes de continuar.
+
+PASSO 2 - registro.br
+   1. Entre em https://registro.br e clique no domínio.
+   2. DNS > "Alterar servidores DNS" > cole os dois da Cloudflare > Salvar.
+   3. Aguarde a Cloudflare avisar que o domínio está ativo (de alguns
+      minutos até 1 dia).
+
+PASSO 3 - criar o túnel
+   1. No painel da Cloudflare: Zero Trust > Networks > Tunnels (em algumas
+      contas: Networks > Connectors > Cloudflare Tunnels).
+   2. "Create a tunnel" > Cloudflared > nome: caixa > Save.
+   3. Na tela de instalação NÃO é preciso instalar nada: apenas copie o
+      TOKEN (o texto longo que aparece depois de "--token" ou de
+      "service install").
+   4. "Public Hostname" (ou "Published application routes"):
+         Subdomain: sistema
+         Domain:    reidatilapia.com.br
+         Type:      HTTP
+         URL:       localhost:8080
+      Salve.
+
+PASSO 4 - no sistema (computador do caixa, como administrador)
+   1. Cardápio online > Acesso pela internet > "Endereço fixo".
+   2. Endereço público: https://sistema.reidatilapia.com.br
+   3. Cole o token > Aplicar. Espere aparecer como ativo.
+   4. Marque "Permitir que a equipe entre no sistema pela internet".
+
+PASSO 5 - conferir e imprimir
+   1. No celular, desligue o Wi-Fi e abra https://sistema.reidatilapia.com.br
+   2. Sistema e backup > "Link do site para a equipe": o QR Code passa a
+      abrir o seu domínio direto.
+   3. Cardápio online > "Imprimir QR das mesas": REIMPRIMA os QR Codes.
+      O cardápio fica em https://sistema.reidatilapia.com.br/cardapio
+
+O TOKEN é uma chave de acesso: não envie por mensagem nem guarde no GitHub.

@@ -404,3 +404,57 @@ details summary { cursor: pointer; color: var(--laranja-2); font-weight: 600; }
 
 /* sem conexão com o caixa */
 #sem-conexao { position: fixed; left: 0; right: 0; top: 0; z-index: 9999; background: #b3261e; color: #fff; font-weight: 700; font-size: 14px; text-align: center; padding: 10px 14px; }
+
+/* ---- cozinha x bar, nome do cliente na mesa ---- */
+.tag.setor-cozinha { background: #ffe3cc; color: #8a3d00; }
+.tag.setor-bar { background: #dbeafe; color: #1e4a8a; }
+.btn.btn-pri.btn-cozinha { background: #c85d10; border-color: #c85d10; color: #fff; }
+.btn.btn-pri.btn-bar { background: #1f5fb0; border-color: #1f5fb0; color: #fff; }
+.grupo-setor { padding: 8px 12px; margin-top: 8px; border-radius: 8px; font-weight: 800; text-transform: uppercase; font-size: 13px; background: #f1e7db; color: var(--madeira-2); }
+.grupo-setor.setor-cozinha, .faixa-setor.setor-cozinha { background: #c85d10; color: #fff; }
+.grupo-setor.setor-bar, .faixa-setor.setor-bar { background: #1f5fb0; color: #fff; }
+.faixa-setor { padding: 7px 12px; font-weight: 800; font-size: 14px; letter-spacing: .04em; background: var(--madeira); color: #fff; }
+.ped-itens .grupo-setor { margin: 6px 0 4px; padding: 4px 8px; }
+.abas-setor { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.abas-setor button { min-height: 46px; border: 2px solid var(--borda); border-radius: 10px; background: #fff; font-weight: 800; font-size: 15px; }
+.abas-setor button.ativo { background: var(--madeira); border-color: var(--madeira); color: #fff; }
+.abas-setor button.ativo.setor-cozinha { background: #c85d10; border-color: #c85d10; }
+.abas-setor button.ativo.setor-bar { background: #1f5fb0; border-color: #1f5fb0; }
+.mesa .cliente { font-weight: 700; font-size: 15px; max-width: 100%; overflow-wrap: anywhere; }
+.mesa .faltas { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.mesa .falta { padding: 2px 7px; border-radius: 999px; font-size: 12px; font-weight: 800; background: #f1e7db; }
+.mesa .falta.setor-cozinha { background: #c85d10; color: #fff; }
+.mesa .falta.setor-bar { background: #1f5fb0; color: #fff; }
+.parte-pedido { border: 1px solid var(--borda); border-radius: 10px; padding: 10px 12px; }
+.linha-setor { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 8px; border-bottom: 1px solid #f0e7dc; }
+.linha-setor.suspeito { background: var(--amarelo-bg); }
+
+/* ---- calculadora de preços ---- */
+.insumo { display: grid; grid-template-columns: 2fr 1.4fr 1fr 1.4fr auto; gap: 8px; align-items: end; padding-bottom: 10px; border-bottom: 1px solid #f0e7dc; }
+.insumo .campo { min-width: 0; }
+.insumo .qtd-un { display: grid; grid-template-columns: 1fr 72px; gap: 4px; }
+.insumo .qtd-un .inp { min-width: 0; }
+.insumo .custo-insumo { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 96px; }
+.insumo.com-erro .custo-insumo b { color: var(--vermelho); font-size: 12px; }
+.grid-pct { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; align-items: start; }
+@media (max-width: 860px) {
+  .insumo { grid-template-columns: 1fr 1fr; }
+  .insumo .nome { grid-column: 1 / -1; }
+  .insumo .custo-insumo { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; align-items: center; }
+}
+
+/* ---- pagamento antecipado e conta com itens juntos ---- */
+.mesa.ocupada.paga { border-color: #6b3fa0; background: #f4eefb; }
+.mesa.ocupada.paga .sit { color: #6b3fa0; }
+.selo-pago { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 800; background: #6b3fa0; color: #fff; }
+.selo-pago.parcial { background: #8a6d00; }
+.faixa-pago { padding: 10px 12px; border-radius: 10px; background: #f4eefb; border: 1px solid #c9b3e4; font-size: 14px; }
+.faixa-pago.parcial { background: var(--amarelo-bg); border-color: #e0c060; }
+.itens-conta > div { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid #f0e7dc; }
+.pagamentos-conta > div { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 13.5px; border-bottom: 1px solid #f0e7dc; }
+.pagamentos-conta > div > span { flex: 1; }
+.pagamentos-conta .estornado b { text-decoration: line-through; color: #a9998c; }
+
+/* ---- chave dos pedidos pelo cardápio ---- */
+.chave-cardapio { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-radius: 12px; border: 2px solid #b9dcc0; background: #f3fbf4; }
+.chave-cardapio.desligado { border-color: var(--vermelho); background: var(--vermelho-bg); }

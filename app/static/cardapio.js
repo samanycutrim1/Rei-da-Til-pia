@@ -133,7 +133,7 @@ function renderCardapio() {
       ${L.horario ? `<div class="endereco">🕒 ${esc(L.horario)}</div>` : ""}
       ${L.endereco ? `<div class="endereco">📍 ${esc(L.endereco)}</div>` : ""}
     </header>
-    ${!aberta() ? `<div class="aviso-fechado">No momento não estamos recebendo pedidos pelo cardápio. Você pode ver os pratos normalmente.</div>` : ""}
+    ${!aberta() ? `<div class="aviso-fechado">No momento não estamos recebendo pedidos pelo cardápio. ${E.mesaUrl ? "Chame o garçom para fazer seu pedido." : "Você pode ver os pratos normalmente."}</div>` : ""}
     ${L.aviso ? `<div class="aviso-loja">${esc(L.aviso)}</div>` : ""}
     ${ultimo ? `<button class="acompanhar" onclick="irPedido('${esc(ultimo.codigo)}')"><div><b>Acompanhar meu pedido nº ${esc(ultimo.numero)}</b><span>Toque para ver a situação</span></div><span class="seta">›</span></button>` : ""}
     <div class="barra-cat">

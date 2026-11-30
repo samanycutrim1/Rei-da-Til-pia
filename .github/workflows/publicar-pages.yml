@@ -4,7 +4,7 @@ name: Publicar no GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ["app/**", "web/**", ".github/workflows/publicar-pages.yml"]
+    paths: ["app/**", "web/**", "android/**", ".github/workflows/publicar-pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +26,19 @@ jobs:
           python-version: "3.12"
       - name: Montar o site
         run: python web/montar_pages.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+      - name: Gerar o app Android
+        working-directory: android
+        run: |
+          gradle assembleDebug
+          mkdir -p ../_site/app
+          cp app/build/outputs/apk/debug/app-debug.apk ../_site/app/ReiDaTilapia.apk
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

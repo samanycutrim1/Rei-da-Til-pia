@@ -26,6 +26,7 @@ function store(k, v) {
 }
 
 function toast(msg, erro = false) {
+  if (!msg) return;
   const t = $("#toast");
   t.textContent = msg;
   t.className = "vis" + (erro ? " erro-t" : "");
@@ -34,6 +35,7 @@ function toast(msg, erro = false) {
 }
 
 const ICONES = {
+  calculadora: '<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 6.5h7M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01M8.5 15h.01M12 15h.01M15.5 15v3M8.5 18h.01M12 18h.01"/>',
   painel: '<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',
   vender: '<path d="M6 6h15l-1.5 9h-12z"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M6 6 5 3H2"/>',
   vendas: '<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/>',
@@ -57,15 +59,18 @@ const S = {
   usuario: null,
   config: { categorias: [], pagamentos: [] },
   tela: null,
+  navegacao: 0, // muda a cada troca de tela
   produtos: [],
   carrinho: {}, // produto_id -> qtd
   pdvCat: "Todos",
   pdvBusca: "",
   pag: null,
   mesa: "",
+  cliente: "", // nome do cliente na mesa
   destino: "", // número da mesa ou "balcao"
   pagarAgora: true,
   obs: "",
+  obsBar: "",
   desconto: "",
   brinde: {}, // produto_id -> qtd que sai como brinde (0..qtd no carrinho)
   brindeMotivo: "",
@@ -73,21 +78,34 @@ const S = {
   timer: null,
 };
 
+const SEMPRE_VALEM = ["/api/pedidos/resumo", "/api/eu", "/api/config"];
+const telaTrocada = () => Object.assign(new Error(""), { telaTrocada: true });
+
 async function api(metodo, caminho, corpo) {
+  const navegacao = S.navegacao;
   const opt = { method: metodo, headers: {} };
   if (S.token) opt.headers["X-Token"] = S.token;
   if (corpo !== undefined) {
     opt.headers["Content-Type"] = "application/json";
     opt.body = JSON.stringify(corpo);
   }
-  let resp;
+  // só consultas têm tempo limite: interromper um envio poderia fazer o pedido ser lançado duas vezes
+  let relogio = null;
+  if (metodo === "GET" && !caminho.startsWith("/api/ia/") && window.AbortController) {
+    const corte = new AbortController();
+    opt.signal = corte.signal;
+    relogio = setTimeout(() => corte.abort(), 20000);
+  }
+  let resp, dados = {};
   try {
     resp = await fetch(caminho, opt);
+    try { dados = await resp.json(); } catch (e) { if (opt.signal?.aborted) throw e; /* vazio */ }
   } catch (e) {
     throw new Error("Sem conexão com o computador do caixa. Verifique o Wi-Fi e se o sistema está aberto.");
+  } finally {
+    clearTimeout(relogio);
   }
-  let dados = {};
-  try { dados = await resp.json(); } catch (e) { /* vazio */ }
+  if (metodo === "GET" && navegacao !== S.navegacao && !SEMPRE_VALEM.includes(caminho)) throw telaTrocada();
   if (resp.status === 401 && caminho !== "/api/login") {
     sair(true);
     throw new Error(dados.erro || "Sessão expirada.");
@@ -113,11 +131,20 @@ function baixar(caminho) {
 }
 
 const isAdmin = () => S.usuario && S.usuario.perfil === "admin";
+const isCaixa = () => S.usuario && S.usuario.perfil === "caixa"; // só cobrança
+const podePedir = () => !isCaixa();
+const vePrecos = () => isAdmin() || isCaixa(); // valores das comandas (a cobrança não vê o financeiro)
+const PERFIS = { admin: "Administrador", funcionario: "Atendente (pedidos)", caixa: "Cobrança" };
+const nomePerfil = () => (isAdmin() ? "Administrador" : isCaixa() ? "Cobrança" : "Atendente");
+
+const SETORES = { cozinha: { nome: "Cozinha", icone: "🍳" }, bar: { nome: "Bar", icone: "🍺" } };
+const tagSetor = (s) => (SETORES[s] ? `<span class="tag setor-${s}">${SETORES[s].icone} ${SETORES[s].nome}</span>` : "");
+const tituloSetor = (s) => (SETORES[s] ? `<div class="grupo-setor setor-${s}">${SETORES[s].icone} ${SETORES[s].nome}</div>` : '<div class="grupo-setor">Outros</div>');
 
 // ----------------------------------------------------------------- telas --
 const TELAS = [
   { id: "painel", titulo: "Painel", icone: "painel", admin: true },
-  { id: "mesas", titulo: "Mesas", icone: "mesas" },
+  { id: "mesas", titulo: "Mesas", icone: "mesas", caixa: true },
   { id: "pdv", titulo: "Novo pedido", curto: "Pedir", icone: "vender" },
   { id: "pedidos", titulo: "Pedidos", icone: "pedidos" },
   { id: "cardapio-ver", titulo: "Cardápio / QR Code", curto: "Cardápio", icone: "cardapio", func: true },
@@ -127,12 +154,13 @@ const TELAS = [
   { id: "cardapio-online", titulo: "Cardápio online", icone: "cardapio", admin: true },
   { id: "auditoria", titulo: "Auditoria IA (câmeras)", curto: "Auditoria", icone: "camera", admin: true },
   { id: "financeiro", titulo: "Financeiro", icone: "financeiro", admin: true },
+  { id: "calculadora", titulo: "Calculadora de preços", curto: "Calculadora", icone: "calculadora", admin: true },
   { id: "usuarios", titulo: "Usuários", icone: "usuarios", admin: true },
   { id: "sistema", titulo: "Sistema e backup", icone: "sistema", admin: true },
 ];
-const telasDoPerfil = () => TELAS.filter((t) => (isAdmin() ? !t.func : !t.admin))
+const telasDoPerfil = () => TELAS.filter((t) => (isCaixa() ? t.caixa : isAdmin() ? !t.func : !t.admin))
   .filter((t) => !(window.REI_WEB && t.id === "auditoria")); // câmeras só no programa instalado
-const telasBaixo = () => (isAdmin() ? ["painel", "mesas", "pdv", "pedidos"] : ["mesas", "pdv", "pedidos", "cardapio-ver"]);
+const telasBaixo = () => (isCaixa() ? ["mesas"] : isAdmin() ? ["painel", "mesas", "pdv", "pedidos"] : ["mesas", "pdv", "pedidos", "cardapio-ver"]);
 const rotuloMesa = (m) => (/^\d+$/.test(m || "") ? `Mesa ${m}` : m || "");
 const tempoTxt = (min) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}min`);
 const badge = (id) => (id === "pedidos" ? `<span class="badge-ped ${S.novos ? "" : "hidden"}">${S.novos || ""}</span>`
@@ -148,6 +176,7 @@ function ir(id) {
 
 function render() {
   clearInterval(S.timer);
+  S.navegacao++;
   S.revVista = S.rev; // a tela que vai ser desenhada já vem com os dados atuais
   const app = $("#app");
   if (!S.usuario) return renderLogin(app);
@@ -171,14 +200,14 @@ function render() {
       <nav class="nav">${navLat}</nav>
       <div class="rodape">
         <div class="quem">${esc(S.usuario.nome)}</div>
-        <div class="perfil">${isAdmin() ? "Administrador" : "Funcionário"}</div>
+        <div class="perfil">${nomePerfil()}</div>
         <div class="acoes"><button onclick="modalSenha()">Minha senha</button><button onclick="sair()">Sair</button></div>
       </div>
     </aside>
     <div class="principal">
       <div class="topo-movel">
         <img src="/icon-64.png" alt="">
-        <div class="t">Rei da Tilápia<span>${esc(S.usuario.nome)} · ${isAdmin() ? "Admin" : "Funcionário"}</span></div>
+        <div class="t">Rei da Tilápia<span>${esc(S.usuario.nome)} · ${isAdmin() ? "Admin" : nomePerfil()}</span></div>
       </div>
       <div class="topo"><h2>${tela.titulo}</h2><div class="dir" id="topo-dir"></div></div>
       <main class="conteudo" id="conteudo"><div class="vazio">Carregando…</div></main>
@@ -187,7 +216,7 @@ function render() {
   </div>`;
   iniciarAlertaPedidos();
   VIEWS[S.tela]().catch((e) => {
-    $("#conteudo").innerHTML = `<div class="erro">${esc(e.message)}</div>`;
+    if (!e.telaTrocada && $("#conteudo")) $("#conteudo").innerHTML = `<div class="erro">${esc(e.message)}</div><button class="btn btn-pri" onclick="render()">Tentar de novo</button>`;
   });
 }
 
@@ -229,7 +258,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") fecharModa
 
 async function executar(btn, fn) {
   if (btn) btn.disabled = true;
-  try { await fn(); } catch (e) { $("#modal-raiz .modal") ? erroModal(e.message) : toast(e.message, true); }
+  try { await fn(); } catch (e) { if (!e.telaTrocada) $("#modal-raiz .modal") ? erroModal(e.message) : toast(e.message, true); }
   finally { if (btn) btn.disabled = false; }
 }
 
@@ -422,12 +451,30 @@ function pedidoTodoBrinde() {
 
 // para onde vai o pedido e como será pago
 const pagaNaHora = () => isAdmin() && S.destino === "balcao" && S.pagarAgora;
-function escolherDestino(d) { S.destino = d; redesenharCarrinhos(); }
+function escolherDestino(d) {
+  if (d !== S.destino) S.cliente = "";
+  S.destino = d;
+  redesenharCarrinhos();
+}
+const setoresCarrinho = () => new Set(Object.keys(S.carrinho).map((id) => S.produtos.find((p) => p.id == id)?.setor_pedido).filter(Boolean));
+const pedidoSeparado = () => !pagaNaHora() && setoresCarrinho().size > 1;
+function htmlObservacao() {
+  const campo = (rotulo, chave, exemplo) => `<label class="campo">${rotulo}<input class="inp" value="${esc(S[chave])}" oninput="S.${chave}=this.value" maxlength="200" placeholder="${exemplo}"></label>`;
+  if (pedidoSeparado()) {
+    return `<div class="aviso small">Este pedido sai <b>separado</b>: um para a cozinha e outro para o bar.</div>
+      ${campo("🍳 Observação para a cozinha", "obs", "Ex.: sem cebola")}${campo("🍺 Observação para o bar", "obsBar", "Ex.: sem gelo")}`;
+  }
+  const setores = setoresCarrinho();
+  const destino = setores.size > 1 ? "do pedido" : setores.has("bar") ? "para o bar" : "para a cozinha";
+  return campo(`Observação ${destino}`, "obs", setores.has("bar") && setores.size === 1 ? "Ex.: sem gelo" : "Ex.: sem cebola");
+}
 function htmlDestino() {
   const mesas = (S.mesas?.mesas || []).filter((m) => /^\d+$/.test(m.mesa) && Number(m.mesa) <= S.mesas.qtd_mesas);
+  const escolhida = mesas.find((m) => m.mesa === S.destino);
   return `<div><div class="rot-campo">Mesa do pedido</div>
-    <div class="escolha-mesa">${mesas.map((m) => `<button class="${S.destino === m.mesa ? "ativo" : ""} ${m.ocupada ? "ocupada" : ""}" onclick="escolherDestino('${m.mesa}')" title="${m.ocupada ? "Ocupada" : "Livre"}">${m.mesa}</button>`).join("")}
+    <div class="escolha-mesa">${mesas.map((m) => `<button class="${S.destino === m.mesa ? "ativo" : ""} ${m.ocupada ? "ocupada" : ""}" onclick="escolherDestino('${m.mesa}')" title="${m.ocupada ? "Ocupada" : "Livre"}${m.cliente ? " · " + esc(m.cliente) : ""}">${m.mesa}</button>`).join("")}
       <button class="largo ${S.destino === "balcao" ? "ativo" : ""}" onclick="escolherDestino('balcao')">Balcão / viagem</button></div></div>
+    ${escolhida ? `<label class="campo">👤 Nome do cliente na mesa <span class="muted small">(${escolhida.cliente ? `já está: ${esc(escolhida.cliente)}` : "opcional"})</span><input class="inp" value="${esc(S.cliente)}" oninput="S.cliente=this.value" maxlength="30" placeholder="${escolhida.cliente ? "Preencha só para trocar o nome" : "Ex.: João"}"></label>` : ""}
     ${S.destino === "balcao" ? `<label class="campo">Nome do cliente${pagaNaHora() ? ' <span class="muted small">(opcional)</span>' : ""}<input class="inp" value="${esc(S.mesa)}" oninput="S.mesa=this.value" maxlength="22" placeholder="Ex.: João"></label>
       ${isAdmin() ? `<label class="check"><input type="checkbox" ${S.pagarAgora ? "checked" : ""} onchange="S.pagarAgora=this.checked;redesenharCarrinhos()"> Receber o pagamento agora</label>` : ""}` : ""}`;
 }
@@ -442,7 +489,7 @@ function htmlCarrinho() {
     <div class="itens">
       ${itens.length ? itens.map(({ p, q }) => { const b = Math.min(S.brinde[p.id] || 0, q); return `
         <div class="item-car">
-          <div><div class="n">${esc(p.nome)}</div><div class="u">${isAdmin() ? `${R(p.preco)} cada` : ""}${b ? ` · <b>${b} de brinde</b>` : ""}</div></div>
+          <div><div class="n">${esc(p.nome)}</div><div class="u">${tagSetor(p.setor_pedido)} ${isAdmin() ? `${R(p.preco)} cada` : ""}${b ? ` · <b>${b} de brinde</b>` : ""}</div></div>
           <div class="t">${!isAdmin() ? "" : b === q ? "Brinde" : R(p.preco * (q - b))}</div>
           <div class="qtd"><button onclick="addCarrinho(${p.id},-1)" aria-label="Menos">−</button><span>${q}</span><button onclick="addCarrinho(${p.id},1)" aria-label="Mais">+</button></div>
           <div style="text-align:right;display:flex;gap:6px;justify-content:flex-end;align-items:center;flex-wrap:wrap">
@@ -454,7 +501,7 @@ function htmlCarrinho() {
     <div class="card-corpo pilha" style="gap:12px">
       ${htmlDestino()}
       ${isAdmin() && !tudoBrinde ? `<label class="campo">Desconto (R$)<input class="inp" inputmode="decimal" value="${esc(S.desconto)}" oninput="S.desconto=this.value" onchange="redesenharCarrinhos()" placeholder="0,00"></label>` : ""}
-      <label class="campo">Observação para a cozinha<input class="inp" value="${esc(S.obs)}" oninput="S.obs=this.value" maxlength="200" placeholder="Ex.: sem cebola"></label>
+      ${htmlObservacao()}
       ${brindes ? `<label class="campo">🎁 Brinde para quem / motivo <span class="muted small">(obrigatório)</span><input class="inp" value="${esc(S.brindeMotivo)}" oninput="S.brindeMotivo=this.value" maxlength="120" placeholder="Ex.: cortesia ao cliente João, aniversário, parceiro"></label>` : ""}
       ${tudoBrinde ? `<div class="muted small">Pedido todo de brinde: não tem cobrança nem forma de pagamento. O estoque baixa e o custo entra no financeiro como brinde.</div>` : pagaNaHora() ? `<div><div class="rot-campo">Forma de pagamento</div><div class="pags">${pags}</div></div>` : S.destino ? `<div class="muted small">O pedido entra na conta ${S.destino === "balcao" ? "do cliente" : `da <b>Mesa ${S.destino}</b>`}. O pagamento é feito no fechamento.</div>` : ""}
       ${isAdmin() && (desc || brindes) ? `<div class="total-linha small"><span>Subtotal</span><span class="tnum">${R(total)}</span></div>` : ""}
@@ -486,7 +533,7 @@ function abrirCarrinhoMovel() {
   $("#modal-raiz .modal-corpo").scrollTop = rolagem;
 }
 function limparCarrinho() {
-  S.carrinho = {}; S.brinde = {}; S.brindeMotivo = ""; S.mesa = ""; S.destino = ""; S.pagarAgora = true; S.obs = ""; S.desconto = ""; S.pag = null;
+  S.carrinho = {}; S.brinde = {}; S.brindeMotivo = ""; S.mesa = ""; S.cliente = ""; S.destino = ""; S.pagarAgora = true; S.obs = ""; S.obsBar = ""; S.desconto = ""; S.pag = null;
   fecharModal();
   desenharProdutos();
   desenharCarrinho();
@@ -507,26 +554,40 @@ async function finalizarVenda(btn) {
     const snapshot = itens.map((i) => ({ ...i, p: S.produtos.find((x) => x.id === i.produto_id) }));
     const motivo = S.brindeMotivo.trim();
     const mesaNum = S.destino === "balcao" ? 0 : Number(S.destino);
-    const r = await api("POST", "/api/vendas", { itens, pagamento: S.pag, mesa_num: mesaNum, mesa: mesaNum ? "" : S.mesa, abrir_conta: !mesaNum && !naHora, observacao: S.obs, desconto, brinde_motivo: motivo });
+    const r = await api("POST", "/api/vendas", { itens, pagamento: S.pag, mesa_num: mesaNum, mesa: mesaNum ? "" : S.mesa, cliente: mesaNum ? S.cliente : "", abrir_conta: !mesaNum && !naHora, observacao: S.obs, observacao_bar: pedidoSeparado() ? S.obsBar : "", desconto, brinde_motivo: motivo });
     if (r.pedido_id) S.ultimoPedido = Math.max(S.ultimoPedido || 0, r.pedido_id);
-    const venda = { id: r.id, total: r.total, mesa: rotuloMesa(r.mesa), pagamento: r.pagamento, desconto, brinde_motivo: tc.brindes ? motivo : "",
-      itens: snapshot.flatMap((i) => i.brinde >= i.quantidade
+    const cliente = mesaNum ? S.cliente.trim() || S.mesas?.mesas.find((m) => m.mesa === String(mesaNum))?.cliente || "" : "";
+    const mesa = rotuloMesa(r.mesa);
+    // uma comanda por setor (cozinha e bar)
+    S.partes = r.vendas.map((parte) => {
+      const doSetor = snapshot.filter((i) => r.vendas.length === 1 || i.p.setor_pedido === parte.setor);
+      const linhas = doSetor.flatMap((i) => i.brinde >= i.quantidade
         ? [{ nome: i.p.nome, quantidade: i.quantidade, preco_unit: 0, brinde: 1 }]
-        : [{ nome: i.p.nome, quantidade: i.quantidade - i.brinde, preco_unit: i.p.preco }].concat(i.brinde ? [{ nome: i.p.nome, quantidade: i.brinde, preco_unit: 0, brinde: 1 }] : [])),
-      data_hora: new Date().toLocaleString("pt-BR"), vendedor: S.usuario.nome };
+        : [{ nome: i.p.nome, quantidade: i.quantidade - i.brinde, preco_unit: i.p.preco }].concat(i.brinde ? [{ nome: i.p.nome, quantidade: i.brinde, preco_unit: 0, brinde: 1 }] : []));
+      const bruto = linhas.reduce((s, i) => s + i.quantidade * (i.preco_unit || 0), 0);
+      return { id: parte.id, setor: parte.setor, total: parte.total, mesa, cliente,
+        pagamento: linhas.every((i) => i.brinde) ? "Brinde" : r.pagamento, desconto: isAdmin() ? Math.max(0, bruto - parte.total) : 0,
+        brinde_motivo: linhas.some((i) => i.brinde) ? motivo : "", itens: linhas,
+        data_hora: new Date().toLocaleString("pt-BR"), vendedor: S.usuario.nome };
+    });
     limparCarrinho();
     avisoImpressao(r.impressao);
     S.produtos = await api("GET", "/api/produtos");
     S.mesas = await api("GET", "/api/mesas");
     desenharProdutos();
     desenharCarrinho();
-    abrirModal(tc.tudoBrinde ? "Brinde registrado ✓" : naHora ? "Venda registrada ✓" : "Pedido enviado ✓", `
+    const varias = S.partes.length > 1;
+    const botoes = (v, i, cls = "") => `<button class="btn btn-perigo ${cls}" onclick="modalErro(${v.id})">Incluí errado</button><button class="btn ${cls}" onclick="imprimirComanda(S.partes[${i}])">Imprimir comanda</button>`;
+    abrirModal(tc.tudoBrinde ? "Brinde registrado ✓" : naHora ? "Venda registrada ✓" : varias ? "Pedidos enviados ✓" : "Pedido enviado ✓", `
       <div style="text-align:center">
-        <div class="muted">${tc.tudoBrinde ? "Brinde" : naHora ? "Venda" : "Pedido"} nº ${r.id}</div>
-        <div style="font-size:34px;font-weight:800" class="tnum">${tc.tudoBrinde ? "🎁 Brinde" : isAdmin() ? R(r.total) : esc(venda.mesa)}</div>
-        <div class="muted">${tc.tudoBrinde ? "" : esc(naHora ? venda.pagamento : "Pagamento no fechamento")}${venda.mesa ? (tc.tudoBrinde ? "" : " · ") + esc(venda.mesa) : ""}${tc.brindes ? `<br>🎁 ${esc(motivo)}` : ""}</div>
-      </div>`,
-      `<button class="btn btn-perigo" onclick="modalErro(${r.id})">Incluí errado</button><button class="btn" onclick='imprimirComanda(${JSON.stringify(venda).replace(/'/g, "&#39;")})'>Imprimir comanda</button><button class="btn btn-pri" onclick="fecharModal()">Novo pedido</button>`);
+        <div class="muted">${varias ? "Separado entre cozinha e bar" : `${tc.tudoBrinde ? "Brinde" : naHora ? "Venda" : "Pedido"} nº ${r.id} ${tagSetor(S.partes[0].setor)}`}</div>
+        <div style="font-size:34px;font-weight:800" class="tnum">${tc.tudoBrinde ? "🎁 Brinde" : isAdmin() ? R(r.total) : esc(mesa)}</div>
+        <div class="muted">${tc.tudoBrinde ? "" : esc(naHora ? S.partes[0].pagamento : "Pagamento no fechamento")}${mesa ? (tc.tudoBrinde ? "" : " · ") + esc(mesa) : ""}${cliente ? ` · 👤 ${esc(cliente)}` : ""}${tc.brindes ? `<br>🎁 ${esc(motivo)}` : ""}</div>
+      </div>
+      ${varias ? S.partes.map((v, i) => `<div class="parte-pedido">${tagSetor(v.setor)} <b>Pedido nº ${v.id}</b>
+        <div class="small">${v.itens.map((x) => `${x.quantidade}× ${esc(x.nome)}`).join(" · ")}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${botoes(v, i, "btn-sm")}</div></div>`).join("") : ""}`,
+      `${varias ? "" : botoes(S.partes[0], 0)}<button class="btn btn-pri" onclick="fecharModal()">Novo pedido</button>`);
   } catch (e) {
     toast(e.message, true);
     try { S.produtos = await api("GET", "/api/produtos"); desenharProdutos(); desenharCarrinho(); } catch (x) { /* */ }
@@ -552,15 +613,16 @@ function imprimirComanda(v) {
   el.innerHTML = `
     <h4>REI DA TILÁPIA</h4><div style="text-align:center">Bar e Gastronomia</div>
     <div>--------------------------------</div>
+    ${SETORES[v.setor] ? `<h4>*** ${SETORES[v.setor].nome.toUpperCase()} ***</h4>` : ""}
     <div>Venda nº ${v.id} · ${esc(v.data_hora)}</div>
-    ${v.mesa ? `<div>Mesa/Cliente: ${esc(v.mesa)}</div>` : ""}
+    ${v.mesa ? `<div>Mesa/Cliente: ${esc(v.mesa)}${v.cliente ? ` · ${esc(v.cliente)}` : ""}</div>` : ""}
     <div>Atendente: ${esc(v.vendedor || "")}</div>
     <div>--------------------------------</div>
-    <table style="width:100%">${v.itens.map((i) => `<tr><td>${i.quantidade}x ${esc(i.nome)}</td><td style="text-align:right">${!isAdmin() ? "" : i.brinde ? "BRINDE" : R(i.quantidade * i.preco_unit)}</td></tr>`).join("")}</table>
+    <table style="width:100%">${v.itens.map((i) => `<tr><td>${i.quantidade}x ${esc(i.nome)}</td><td style="text-align:right">${!vePrecos() ? "" : i.brinde ? "BRINDE" : R(i.quantidade * i.preco_unit)}</td></tr>`).join("")}</table>
     ${v.brinde_motivo ? `<div>Brinde: ${esc(v.brinde_motivo)}</div>` : ""}
     <div>--------------------------------</div>
     ${v.desconto ? `<div>Desconto: ${R(v.desconto)}</div>` : ""}
-    ${isAdmin() ? `<div><b>TOTAL: ${R(v.total)}</b></div>` : ""}
+    ${vePrecos() ? `<div><b>TOTAL: ${R(v.total)}</b></div>` : ""}
     ${v.pagamento === "Brinde" ? "" : `<div>Pagamento: ${esc(v.pagamento)}</div>`}
     <div style="text-align:center;margin-top:8px">Obrigado pela preferência!</div>`;
   if (window.AndroidApp && AndroidApp.imprimir) AndroidApp.imprimir(); else window.print();
@@ -576,6 +638,7 @@ function htmlVendas(vendas, podeCancelar) {
         <span class="muted small">${dataBR(v.data) !== dataBR(dataISO()) ? dataBR(v.data) + " " : ""}${horaBR(v.data_hora)}</span>
         ${v.mesa ? `<span class="tag">${esc(rotuloMesa(v.mesa))}</span>` : ""}
         <span class="tag">${esc(v.pagamento)}</span>
+        ${tagSetor(v.setor)}
         ${v.status === "cancelada" ? `<span class="tag ruim">Cancelada</span>` : ""}
         <span class="tot">${R(v.total)}</span>
       </div>
@@ -587,7 +650,7 @@ function htmlVendas(vendas, podeCancelar) {
       ${htmlErrosVenda(v)}
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
         ${v.status === "ok" && !(v.erros || []).some((e) => e.status === "pendente") ? `<button class="btn btn-sm btn-perigo" onclick="modalErro(${v.id})">Pedido errado</button>` : ""}
-        <button class="btn btn-sm" onclick='imprimirComanda(${JSON.stringify({ id: v.id, total: v.total, mesa: rotuloMesa(v.mesa), pagamento: v.pagamento, desconto: v.desconto, brinde_motivo: v.brinde_motivo, itens: v.itens, data_hora: dataBR(v.data) + " " + horaBR(v.data_hora), vendedor: v.vendedor }).replace(/'/g, "&#39;")})'>Imprimir</button>
+        <button class="btn btn-sm" onclick='imprimirComanda(${JSON.stringify({ id: v.id, setor: v.setor, total: v.total, mesa: rotuloMesa(v.mesa), pagamento: v.pagamento, desconto: v.desconto, brinde_motivo: v.brinde_motivo, itens: v.itens, data_hora: dataBR(v.data) + " " + horaBR(v.data_hora), vendedor: v.vendedor }).replace(/'/g, "&#39;")})'>Imprimir</button>
         ${podeCancelar && v.status === "ok" ? `<button class="btn btn-sm btn-perigo" onclick="modalCancelar(${v.id})">Cancelar venda</button>` : ""}
       </div>
     </div>`).join("");
@@ -624,19 +687,55 @@ function confirmarCancelamento(btn, id) {
 function novoPedidoMesa(mesa) {
   S.destino = !mesa ? "" : /^\d+$/.test(mesa) ? mesa : "balcao";
   S.mesa = /^\d+$/.test(mesa) ? "" : mesa.replace(/^Balcão: /, "");
+  S.cliente = "";
   S.pagarAgora = false;
   ir("pdv");
 }
 
+function htmlFalta(m) {
+  if (!m.a_entregar) return " · tudo entregue";
+  const partes = Object.entries(m.a_entregar_setor || {}).map(([s, n]) => (SETORES[s] ? `<span class="falta setor-${s}">${SETORES[s].icone} ${SETORES[s].nome} ${n}</span>` : `<span class="falta">${n} a entregar</span>`));
+  return `</span><span class="faltas"><span class="small">Falta entregar:</span>${partes.join("")}`;
+}
+
+const SELO_PAGO = { pago: "💰 PAGO ANTECIPADO", devolver: "💰 PAGO ANTECIPADO", parcial: "💰 PAGO EM PARTE" };
+const seloPago = (s) => (SELO_PAGO[s] ? `<span class="selo-pago ${s}">${SELO_PAGO[s]}</span>` : "");
+const saldoTxt = (falta) => (falta > 0 ? `falta ${R(falta)}` : falta < 0 ? `devolver ${R(-falta)}` : "nada a receber");
+
+// na cobrança os pedidos aparecem juntos: o mesmo item de pedidos diferentes vira uma linha só
+function itensJuntos(c) {
+  const juntos = {};
+  for (const i of c.vendas.filter((v) => v.status === "ok").sort((a, b) => a.id - b.id).flatMap((v) => v.itens)) {
+    const chave = `${i.nome}|${i.preco_unit}|${i.brinde ? 1 : 0}`;
+    (juntos[chave] = juntos[chave] || { ...i, quantidade: 0 }).quantidade += i.quantidade;
+  }
+  return Object.values(juntos);
+}
+const htmlItensJuntos = (c) => `<div class="itens-conta">${itensJuntos(c).map((i) => `<div><span><b>${i.quantidade}×</b> ${esc(i.nome)}${i.brinde ? " 🎁" : ""}</span><span class="tnum">${i.brinde ? "Brinde" : R(i.quantidade * i.preco_unit)}</span></div>`).join("") || `<div class="muted">Sem itens.</div>`}</div>`;
+
+const TIPO_PAGAMENTO = { antecipado: "Antecipado", fechamento: "No fechamento", devolucao: "Devolução" };
+function htmlPagamentos(c) {
+  if (!(c.pagamentos || []).length) return "";
+  return `<div class="pagamentos-conta">${c.pagamentos.map((g) => `<div class="${g.estornado_em ? "estornado" : ""}">
+    <span>${TIPO_PAGAMENTO[g.tipo]} · ${esc(g.forma)} · ${horaBR(g.data_hora)} (${esc(g.usuario)})${g.estornado_em ? `<br><span class="neg">Desfeito por ${esc(g.estornado_por_nome || "")}: ${esc(g.motivo_estorno || "")}</span>` : ""}</span>
+    <b class="tnum">${R(g.valor)}</b>
+    ${isAdmin() && !g.estornado_em && c.status === "aberta" ? `<button class="btn btn-sm btn-perigo" onclick="modalEstorno(${g.id})">Desfazer</button>` : ""}
+  </div>`).join("")}</div>`;
+}
+
 function htmlCartaoMesa(m) {
-  const cls = m.novos ? "novo" : m.ocupada ? "ocupada" : "livre";
-  const acao = m.ocupada ? `modalConta(${m.conta_id})` : m.novos ? "ir('pedidos')" : `novoPedidoMesa('${m.mesa}')`;
+  const cls = m.novos ? "novo" : m.ocupada ? (["pago", "devolver"].includes(m.pagamento_situacao) ? "ocupada paga" : "ocupada") : "livre";
+  const acao = m.ocupada ? `modalConta(${m.conta_id})`
+    : isCaixa() ? `toast('${m.novos ? "Há um pedido do cardápio aguardando confirmação." : "Mesa livre: não há conta para cobrar."}')`
+      : m.novos ? "ir('pedidos')" : `novoPedidoMesa('${m.mesa}')`;
   return `<button class="mesa ${cls}" onclick="${esc(acao)}">
     <span class="nome">${esc(m.rotulo)}</span>
+    ${m.cliente ? `<span class="cliente">👤 ${esc(m.cliente)}</span>` : ""}
     <span class="sit">${m.ocupada ? "Ocupada" : m.novos ? "Pedido novo" : "Livre"}</span>
+    ${seloPago(m.pagamento_situacao)}
     ${m.ocupada ? `<span class="tempo">⏱ ${tempoTxt(m.minutos)}</span>
-      <span class="small">${m.pedidos} pedido(s)${m.a_entregar ? ` · <b>${m.a_entregar} a entregar</b>` : " · tudo entregue"}</span>` : ""}
-    ${m.ocupada && isAdmin() ? `<span class="valor">${R(m.total)}</span>` : ""}
+      <span class="small">${m.pedidos} pedido(s)${htmlFalta(m)}</span>` : ""}
+    ${m.ocupada && vePrecos() ? `<span class="valor">${R(m.total)}</span>${m.pagamento_situacao ? `<span class="small"><b>${saldoTxt(m.falta)}</b></span>` : ""}` : ""}
     ${m.novos ? `<span class="small">🔔 ${m.novos} pelo cardápio aguardando</span>` : ""}
   </button>`;
 }
@@ -648,22 +747,23 @@ function htmlHistoricoMesas(h) {
       <tbody>${h.por_mesa.map((m) => `<tr><td><b>${esc(m.rotulo)}</b></td><td class="num">${N(m.vezes)}</td><td class="num">${tempoTxt(m.media_minutos)}</td><td class="num">${R(m.total)}</td></tr>`).join("") || `<tr><td colspan="4" class="vazio">Nenhuma mesa fechada no período.</td></tr>`}</tbody></table></div></div>
     ${h.contas.length ? `<div class="card"><div class="card-cab"><h3>Contas fechadas</h3></div>
     <div class="tabela-wrap"><table><thead><tr><th>Mesa</th><th>Aberta</th><th>Fechada</th><th class="num">Tempo</th><th class="num">Valor</th><th class="esc-movel">Pagamento</th><th></th></tr></thead>
-      <tbody>${h.contas.map((c) => `<tr><td><b>${esc(c.rotulo)}</b></td><td class="small">${dataBR(c.aberta_em)} ${horaBR(c.aberta_em)}</td><td class="small">${horaBR(c.fechada_em)}</td>
+      <tbody>${h.contas.map((c) => `<tr><td><b>${esc(c.rotulo)}</b>${c.cliente ? `<div class="muted small">👤 ${esc(c.cliente)}</div>` : ""}</td><td class="small">${dataBR(c.aberta_em)} ${horaBR(c.aberta_em)}</td><td class="small">${horaBR(c.fechada_em)}</td>
         <td class="num">${tempoTxt(c.minutos)}</td><td class="num">${R(c.total)}</td><td class="esc-movel">${esc(c.pagamento || "")}</td>
         <td style="text-align:right"><button class="btn btn-sm" onclick="modalConta(${c.id})">Ver</button></td></tr>`).join("")}</tbody></table></div></div>` : ""}`;
 }
 
 VIEWS.mesas = async () => {
   const carregar = async () => {
-    const [d, h] = await Promise.all([api("GET", "/api/mesas"), isAdmin() ? api("GET", `/api/mesas/historico?${qPeriodo()}`) : null]);
+    const [d, h, res] = await Promise.all([api("GET", "/api/mesas"), isAdmin() ? api("GET", `/api/mesas/historico?${qPeriodo()}`) : null, api("GET", "/api/pedidos/resumo")]);
     if (!$("#conteudo") || S.tela !== "mesas") return;
     const ocupadas = d.mesas.filter((m) => m.ocupada);
     const media = ocupadas.length ? Math.round(ocupadas.reduce((s, m) => s + m.minutos, 0) / ocupadas.length) : 0;
     const salao = d.mesas.filter((m) => /^\d+$/.test(m.mesa));
     const balcao = d.mesas.filter((m) => !/^\d+$/.test(m.mesa));
-    $("#topo-dir").innerHTML = `<button class="btn btn-pri" onclick="novoPedidoMesa('')">+ Novo pedido</button>`;
+    $("#topo-dir").innerHTML = podePedir() ? `<button class="btn btn-pri" onclick="novoPedidoMesa('')">+ Novo pedido</button>` : "";
     $("#conteudo").innerHTML = `
     <div class="pilha">
+      ${htmlChaveCardapio(res.loja_aberta)}
       <div class="kpis">
         <div class="card kpi"><div class="rot">Mesas ocupadas</div><div class="val">${N(salao.filter((m) => m.ocupada).length)} de ${N(d.qtd_mesas)}</div></div>
         <div class="card kpi"><div class="rot">Tempo médio agora</div><div class="val">${ocupadas.length ? tempoTxt(media) : "—"}</div></div>
@@ -682,16 +782,16 @@ VIEWS.mesas = async () => {
 function htmlPedidoConta(v) {
   const cancelado = v.status !== "ok";
   return `<div class="venda ${cancelado ? "cancelada" : ""}">
-    <div class="l1"><span class="num">Pedido nº ${v.id}</span><span class="muted small">${horaBR(v.data_hora)} · ${esc(v.vendedor)}</span>
+    <div class="l1"><span class="num">Pedido nº ${v.id}</span>${tagSetor(v.setor)}<span class="muted small">${horaBR(v.data_hora)} · ${esc(v.vendedor)}</span>
       ${cancelado ? '<span class="tag ruim">Cancelado</span>' : v.entregue_em ? `<span class="tag ok">Entregue ${horaBR(v.entregue_em)}</span>` : '<span class="tag alerta">A entregar</span>'}
-      ${isAdmin() ? `<span class="tot">${R(v.total)}</span>` : ""}</div>
-    <div style="margin-top:4px">${v.itens.map((i) => `<div><b>${i.quantidade}×</b> ${esc(i.nome)}${i.brinde ? " 🎁" : ""}${isAdmin() && !i.brinde ? ` <span class="muted small">${R(i.quantidade * i.preco_unit)}</span>` : ""}</div>`).join("")}</div>
+      ${vePrecos() ? `<span class="tot">${R(v.total)}</span>` : ""}</div>
+    <div style="margin-top:4px">${v.itens.map((i) => `<div><b>${i.quantidade}×</b> ${esc(i.nome)}${i.brinde ? " 🎁" : ""}${vePrecos() && !i.brinde ? ` <span class="muted small">${R(i.quantidade * i.preco_unit)}</span>` : ""}</div>`).join("")}</div>
     ${(v.obs_itens || []).length ? `<div class="l2">↳ ${v.obs_itens.map(esc).join(" · ")}</div>` : ""}
     ${v.observacao ? `<div class="l2">Obs.: ${esc(v.observacao)}</div>` : ""}
     ${cancelado ? `<div class="l2 neg">Cancelado por ${esc(v.cancelada_por_nome || "")} às ${horaBR(v.cancelada_em)} — ${esc(v.motivo_cancelamento || "")}</div>` : ""}
     ${htmlErrosVenda(v)}
-    ${cancelado ? "" : `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
-      ${v.entregue_em ? "" : `<button class="btn btn-sm btn-pri" onclick="darBaixa(this, ${v.id}, ${v.conta_id})">✓ Dar baixa (entregue)</button>`}
+    ${cancelado || !podePedir() ? "" : `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
+      ${v.entregue_em ? "" : `<button class="btn btn-sm btn-pri ${SETORES[v.setor] ? "btn-" + v.setor : ""}" onclick="darBaixa(this, ${v.id}, ${v.conta_id})">${SETORES[v.setor] ? `✓ Entregar ${SETORES[v.setor].nome.toUpperCase()}` : "✓ Dar baixa (entregue)"}</button>`}
       ${isAdmin() || !v.entregue_em ? `<button class="btn btn-sm btn-perigo" onclick="modalCancelar(${v.id})">Cancelar</button>` : ""}
       ${(v.erros || []).some((e) => e.status === "pendente") ? "" : `<button class="btn btn-sm btn-perigo" onclick="modalErro(${v.id})">Pedido errado</button>`}
       <button class="btn btn-sm" onclick="reimprimirPedido(${v.id})">Imprimir pedido</button></div>`}
@@ -703,20 +803,78 @@ async function modalConta(id) {
   try { c = await api("GET", `/api/contas/${id}`); } catch (e) { return toast(e.message, true); }
   window._conta = c;
   const aberta = c.status === "aberta";
-  abrirModal(`${esc(c.rotulo)} · ${aberta ? "conta aberta" : "conta fechada"}`, `
+  const porNumero = [...c.vendas].sort((a, b) => b.id - a.id);
+  const grupos = ["cozinha", "bar", ""].map((s) => [s, porNumero.filter((v) => (v.setor || "") === s)]).filter(([, vs]) => vs.length);
+  const semSetor = grupos.length === 1 && grupos[0][0] === "";
+  abrirModal(`${esc(c.rotulo)}${c.cliente ? ` · ${esc(c.cliente)}` : ""} · ${aberta ? "conta aberta" : "conta fechada"}`, `
     <div class="muted">Aberta às <b>${horaBR(c.aberta_em)}</b> · ocupada há <b>${tempoTxt(c.minutos)}</b>${c.pagamento ? ` · pago em ${esc(c.pagamento)}` : ""}</div>
-    ${isAdmin() ? `<div style="font-size:30px;font-weight:800" class="tnum">${R(c.total)}</div>` : ""}
-    <div>${c.vendas.map(htmlPedidoConta).join("")}</div>`,
-    `${isAdmin() ? `<button class="btn" onclick="imprimirConta(${c.conta_id})">🖨️ Imprimir conta</button>` : ""}
-     ${aberta ? `<button class="btn" onclick="novoPedidoMesa(window._conta.mesa)">+ Pedido</button>` : ""}
-     ${aberta && isAdmin() ? `<button class="btn btn-pri" onclick="modalFecharConta()">Fechar mesa</button>` : ""}`, true);
+    ${(c.trocas || []).map((x) => `<div class="small muted">🔁 ${esc(rotuloMesa(x.de))} → ${esc(rotuloMesa(x.para))} às ${horaBR(x.data_hora)} (${esc(x.usuario)})</div>`).join("")}
+    ${vePrecos() ? `<div style="font-size:30px;font-weight:800" class="tnum">${R(c.total)}</div>` : ""}
+    ${aberta && c.pagamento_situacao ? `<div class="faixa-pago ${c.pagamento_situacao}">${seloPago(c.pagamento_situacao)} A mesa continua aberta.${vePrecos() ? ` Já pago <b>${R(c.pago)}</b> · <b>${saldoTxt(c.falta)}</b>` : c.pagamento_situacao === "parcial" ? " Ainda há saldo a cobrar." : ""}</div>` : ""}
+    ${vePrecos() ? htmlPagamentos(c) : ""}
+    ${aberta && podePedir() ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+      ${/^\d+$/.test(c.mesa) ? `<button class="btn btn-sm" onclick="modalCliente()">✏️ ${c.cliente ? "Mudar nome do cliente" : "Colocar nome do cliente"}</button>` : ""}
+      <button class="btn btn-sm" onclick="modalTroca()">🔁 Trocar de mesa</button></div>` : ""}
+    ${isCaixa() ? htmlItensJuntos(c) : `<div>${grupos.map(([s, vs]) => `${semSetor ? "" : tituloSetor(s)}${vs.map(htmlPedidoConta).join("")}`).join("")}</div>`}`,
+    `${vePrecos() ? `<button class="btn" onclick="imprimirConta(${c.conta_id})">🖨️ Imprimir conta</button>` : ""}
+     ${aberta && podePedir() ? `<button class="btn" onclick="novoPedidoMesa(window._conta.mesa)">+ Pedido</button>` : ""}
+     ${aberta && vePrecos() && c.falta > 0 ? `<button class="btn btn-escuro" onclick="modalAntecipado()">💰 Pagamento antecipado</button>` : ""}
+     ${aberta && vePrecos() ? `<button class="btn btn-pri" onclick="modalFecharConta()">Fechar mesa</button>` : ""}`, true);
   S.modal = { tipo: "conta", id: c.conta_id };
+}
+
+// volta para a conta e atualiza o painel de mesas atrás dela
+async function reabrirConta(id) {
+  await modalConta(id);
+  if (S.tela === "mesas") await VIEWS.mesas();
+}
+
+function modalCliente() {
+  const c = window._conta;
+  abrirModal(`Cliente da ${esc(c.rotulo)}`, `
+    <label class="campo">Nome do cliente <span class="muted small">(aparece no painel de mesas)</span><input class="inp" id="m-cliente" value="${esc(c.cliente)}" maxlength="30" placeholder="Ex.: João"></label>`,
+    `<button class="btn" onclick="modalConta(${c.conta_id})">Voltar</button><button class="btn btn-pri" onclick="salvarCliente(this, ${c.conta_id})">Salvar</button>`);
+}
+function salvarCliente(btn, id) {
+  executar(btn, async () => {
+    await api("PUT", `/api/contas/${id}/cliente`, { cliente: $("#m-cliente").value });
+    toast("Nome salvo ✓");
+    await reabrirConta(id);
+  });
+}
+
+async function modalTroca() {
+  const c = window._conta;
+  let d;
+  try { d = await api("GET", "/api/mesas"); } catch (e) { return toast(e.message, true); }
+  const livres = d.mesas.filter((m) => /^\d+$/.test(m.mesa) && Number(m.mesa) <= d.qtd_mesas && !m.ocupada && !m.novos && m.mesa !== c.mesa);
+  S.mesaNova = "";
+  abrirModal(`Trocar de mesa · ${esc(c.rotulo)}${c.cliente ? ` · ${esc(c.cliente)}` : ""}`, `
+    <div class="muted small">A conta inteira vai junto: pedidos, nome do cliente e tempo de mesa. Só aparecem as mesas livres.</div>
+    ${livres.length ? `<div class="escolha-mesa" id="troca-mesas">${livres.map((m) => `<button data-mesa="${m.mesa}" onclick="escolherMesaNova('${m.mesa}')">${m.mesa}</button>`).join("")}</div>` : `<div class="aviso">Não há mesa livre no momento.</div>`}`,
+    `<button class="btn" onclick="modalConta(${c.conta_id})">Voltar</button><button class="btn btn-pri" id="btn-trocar" onclick="trocarMesa(this, ${c.conta_id})" disabled>Escolha a nova mesa</button>`);
+}
+function escolherMesaNova(mesa) {
+  S.mesaNova = mesa;
+  document.querySelectorAll("#troca-mesas button").forEach((b) => b.classList.toggle("ativo", b.dataset.mesa === mesa));
+  const btn = $("#btn-trocar");
+  btn.disabled = false;
+  btn.textContent = `Mudar para a Mesa ${mesa}`;
+}
+function trocarMesa(btn, id) {
+  executar(btn, async () => {
+    const r = await api("POST", `/api/contas/${id}/transferir`, { mesa_num: Number(S.mesaNova) });
+    toast(`Cliente mudou para a Mesa ${r.mesa} ✓`);
+    if (r.impressao && !r.impressao.ok) toast(r.impressao.erro, true);
+    await reabrirConta(id);
+  });
 }
 
 function darBaixa(btn, vendaId, contaId) {
   executar(btn, async () => {
+    const setor = window._conta?.vendas.find((v) => v.id === vendaId)?.setor;
     await api("POST", `/api/vendas/${vendaId}/entregar`);
-    toast("Pedido entregue ✓");
+    toast(SETORES[setor] ? `Pedido ${SETORES[setor].nome.toUpperCase()} entregue ✓` : "Pedido entregue ✓");
     await modalConta(contaId);
     if (S.tela === "mesas") VIEWS.mesas();
   });
@@ -724,35 +882,85 @@ function darBaixa(btn, vendaId, contaId) {
 
 function reimprimirPedido(id) {
   const v = window._conta.vendas.find((x) => x.id === id);
-  imprimirComanda({ id: v.id, total: v.total, mesa: rotuloMesa(v.mesa), pagamento: v.pagamento, desconto: v.desconto, brinde_motivo: v.brinde_motivo, itens: v.itens, data_hora: dataBR(v.data) + " " + horaBR(v.data_hora), vendedor: v.vendedor });
+  imprimirComanda({ id: v.id, setor: v.setor, cliente: window._conta.cliente, total: v.total, mesa: rotuloMesa(v.mesa), pagamento: v.pagamento, desconto: v.desconto, brinde_motivo: v.brinde_motivo, itens: v.itens, data_hora: dataBR(v.data) + " " + horaBR(v.data_hora), vendedor: v.vendedor });
 }
 
 function imprimirConta(id) {
   if (S.config.impressora) return imprimirNoCaixa("conta", id);
   const c = window._conta;
-  const itens = c.vendas.filter((v) => v.status === "ok").flatMap((v) => v.itens);
-  imprimirComanda({ id: `${c.conta_id} (conta)`, total: c.total, mesa: c.rotulo, pagamento: c.pagamento || "A pagar", itens, data_hora: new Date().toLocaleString("pt-BR") });
+  const itens = itensJuntos(c);
+  const antes = c.status === "aberta" && c.pago ? `Pago antecipado ${R(c.pago)} · ${saldoTxt(c.falta)}` : "";
+  imprimirComanda({ id: `${c.conta_id} (conta)`, total: c.total, mesa: c.rotulo, cliente: c.cliente, pagamento: c.pagamento || antes || "A pagar", itens, data_hora: new Date().toLocaleString("pt-BR") });
+}
+
+function botoesPagamento() {
+  const alvo = $("#fc-pags");
+  if (alvo) alvo.innerHTML = S.config.pagamentos.map((p) => `<button class="${S.pagConta === p ? "ativo" : ""}" onclick="S.pagConta='${p}';botoesPagamento()">${p}</button>`).join("");
 }
 
 function modalFecharConta(manterPagamento) {
   const c = window._conta;
   if (!manterPagamento) S.pagConta = S.config.pagamentos.includes(c.pagamento_sugerido) ? c.pagamento_sugerido : "";
-  const desenhar = () => ($("#fc-pags").innerHTML = S.config.pagamentos.map((p) => `<button class="${S.pagConta === p ? "ativo" : ""}" onclick="S.pagConta='${p}';desenharPagConta()">${p}</button>`).join(""));
-  window.desenharPagConta = desenhar;
-  abrirModal(`Fechar ${esc(c.rotulo)}`, `
-    <div style="text-align:center"><div class="muted">Total a receber · ${tempoTxt(c.minutos)} de mesa</div><div style="font-size:36px;font-weight:800" class="tnum">${R(c.total)}</div></div>
-    <div><div class="rot-campo">Como o cliente pagou?</div><div class="pags" id="fc-pags"></div></div>`,
-    `<button class="btn" onclick="modalConta(${c.conta_id})">Voltar</button><button class="btn" onclick="imprimirConta(${c.conta_id})">🖨️ Imprimir conta</button><button class="btn btn-pri" onclick="fecharConta(this, ${c.conta_id})">Receber e liberar mesa</button>`);
+  const falta = c.vendas.filter((v) => v.status === "ok" && !v.entregue_em);
+  const quitada = c.pago && !c.falta;
+  abrirModal(`Fechar ${esc(c.rotulo)}${c.cliente ? ` · ${esc(c.cliente)}` : ""}`, `
+    ${falta.length ? `<div class="aviso"><b>Atenção, ainda não entregue:</b> ${falta.flatMap((v) => v.itens).map((i) => `${i.quantidade}× ${esc(i.nome)}`).join(", ")}<br>Ao fechar a mesa, fica marcado como entregue.</div>` : ""}
+    ${htmlItensJuntos(c)}
+    ${c.pago ? `<div><div class="total-linha small"><span>Total da conta</span><span class="tnum">${R(c.total)}</span></div><div class="total-linha small"><span>💰 Já pago antecipado</span><span class="tnum">− ${R(c.pago)}</span></div></div>` : ""}
+    <div style="text-align:center"><div class="muted">${quitada ? "Tudo já foi pago antecipado" : c.falta < 0 ? "Devolver ao cliente" : c.pago ? "Falta receber" : "Total a receber"} · ${tempoTxt(c.minutos)} de mesa</div><div style="font-size:36px;font-weight:800" class="tnum">${R(Math.abs(c.falta))}</div></div>
+    ${quitada ? "" : `<div><div class="rot-campo">${c.falta < 0 ? "Como o valor foi devolvido?" : "Como o cliente pagou?"}</div><div class="pags" id="fc-pags"></div></div>`}`,
+    `<button class="btn" onclick="modalConta(${c.conta_id})">Voltar</button><button class="btn" onclick="imprimirConta(${c.conta_id})">🖨️ Imprimir conta</button><button class="btn btn-pri" onclick="fecharConta(this, ${c.conta_id})">${quitada ? "Liberar mesa" : c.falta < 0 ? "Devolver e liberar mesa" : "Receber e liberar mesa"}</button>`);
   S.modal = { tipo: "fechar", id: c.conta_id };
-  desenhar();
+  botoesPagamento();
 }
 function fecharConta(btn, id) {
   executar(btn, async () => {
-    if (!S.pagConta) throw new Error("Escolha a forma de pagamento.");
-    await api("POST", `/api/contas/${id}/fechar`, { pagamento: S.pagConta, total_conferido: window._conta.total });
+    const c = window._conta;
+    if (!(c.pago && !c.falta) && !S.pagConta) throw new Error("Escolha a forma de pagamento.");
+    await api("POST", `/api/contas/${id}/fechar`, { pagamento: S.pagConta, total_conferido: c.total, pago_conferido: c.pago });
     fecharModal();
-    toast("Conta recebida. Mesa liberada ✓");
+    toast("Conta encerrada. Mesa liberada ✓");
     render();
+  });
+}
+
+// ---- pagamento antecipado: recebe sem liberar a mesa
+function modalAntecipado() {
+  const c = window._conta;
+  S.pagConta = "";
+  abrirModal(`Pagamento antecipado · ${esc(c.rotulo)}${c.cliente ? ` · ${esc(c.cliente)}` : ""}`, `
+    <div class="aviso">A mesa <b>continua aberta</b> e fica marcada como paga. Pedidos feitos depois entram como saldo a cobrar.</div>
+    ${htmlItensJuntos(c)}
+    <div style="text-align:center"><div class="muted">${c.pago ? `Total ${R(c.total)} · já pago ${R(c.pago)} · falta` : "Total até agora"}</div><div style="font-size:32px;font-weight:800" class="tnum">${R(c.falta)}</div></div>
+    <label class="campo">Quanto o cliente está pagando agora (R$)<input class="inp" id="pa-valor" inputmode="decimal" value="${centParaTexto(c.falta)}"></label>
+    <div><div class="rot-campo">Como o cliente pagou?</div><div class="pags" id="fc-pags"></div></div>`,
+    `<button class="btn" onclick="modalConta(${c.conta_id})">Voltar</button><button class="btn btn-pri" onclick="registrarAntecipado(this, ${c.conta_id})">Registrar pagamento</button>`);
+  botoesPagamento();
+}
+function registrarAntecipado(btn, id) {
+  executar(btn, async () => {
+    const valor = parseMoeda($("#pa-valor").value);
+    if (!valor) throw new Error("Informe o valor pago. Use o formato 50,00.");
+    if (!S.pagConta) throw new Error("Escolha a forma de pagamento.");
+    await api("POST", `/api/contas/${id}/pagamentos`, { valor, pagamento: S.pagConta, pago_conferido: window._conta.pago });
+    toast("Pagamento registrado. A mesa continua aberta ✓");
+    await reabrirConta(id);
+  });
+}
+function modalEstorno(pid) {
+  const c = window._conta;
+  const g = c.pagamentos.find((x) => x.id === pid);
+  abrirModal("Desfazer pagamento", `
+    <div class="aviso">${esc(g.forma)} de <b>${R(g.valor)}</b>, lançado por ${esc(g.usuario)} às ${horaBR(g.data_hora)}. O valor volta a ficar em aberto.</div>
+    <label class="campo">Motivo<input class="inp" id="es-motivo" maxlength="160" placeholder="Ex.: valor digitado errado"></label>`,
+    `<button class="btn" onclick="modalConta(${c.conta_id})">Voltar</button><button class="btn btn-escuro" onclick="estornar(this, ${c.conta_id}, ${pid})">Desfazer</button>`);
+}
+function estornar(btn, id, pid) {
+  executar(btn, async () => {
+    await api("POST", `/api/contas/${id}/pagamentos/${pid}/estornar`, { motivo: $("#es-motivo").value });
+    toast("Pagamento desfeito.");
+    const aindaAberta = (await api("GET", `/api/contas/${id}`)).status === "aberta";
+    if (aindaAberta) await reabrirConta(id); else { fecharModal(); render(); }
   });
 }
 
@@ -1021,7 +1229,8 @@ VIEWS.painel = async () => {
     </div>
     ${htmlEstoqueDia(prods)}
   </div>`;
-  S.timer = setInterval(() => { if (!$("#modal-raiz .modal")) VIEWS.painel().catch(() => {}); }, 60000);
+  clearInterval(S.timer); // só um atualizador por vez
+  S.timer = setInterval(() => { if (S.tela === "painel" && !$("#modal-raiz .modal")) VIEWS.painel().catch(() => {}); }, 60000);
 };
 
 function htmlBarras(lista) {
@@ -1054,7 +1263,7 @@ VIEWS.vendas = async () => {
 // --------------------------------------------------------- admin: produtos
 VIEWS.produtos = async () => {
   const prods = await api("GET", "/api/produtos?todos=1");
-  $("#topo-dir").innerHTML = `<button class="btn" onclick="modalMovimentos()">Histórico do estoque</button><button class="btn btn-pri" onclick="modalProduto()">+ Novo produto</button>`;
+  $("#topo-dir").innerHTML = `<button class="btn btn-escuro" onclick="modalSetores()">🍳🍺 Cozinha ou bar</button><button class="btn" onclick="modalMovimentos()">Histórico do estoque</button><button class="btn btn-pri" onclick="modalProduto()">+ Novo produto</button>`;
   window._prods = prods;
   const ativos = prods.filter((p) => p.ativo);
   const valorEstoque = ativos.filter((p) => p.controla_estoque && p.estoque > 0).reduce((s, p) => s + p.estoque * p.custo, 0);
@@ -1076,7 +1285,7 @@ VIEWS.produtos = async () => {
         return `<tr class="${p.ativo ? "" : "inativo"}">
           <td style="width:56px">${miniatura(p)}</td>
           <td><b>${esc(p.nome)}</b>${p.ativo ? "" : ' <span class="tag">inativo</span>'}${p.destaque ? ' <span class="tag alerta">destaque</span>' : ""}
-            <div class="muted small">${p.no_cardapio ? `No cardápio · ${p.midias.length} foto(s)/vídeo(s)` : "Fora do cardápio online"}${p.controla_estoque ? ` · mínimo ${N(p.estoque_minimo)}` : ""}${p.reservado ? ` · <b>${p.reservado} reservado(s) em pedidos</b>` : ""}</div></td>
+            <div class="muted small">${tagSetor(p.setor_pedido)} ${p.no_cardapio ? `No cardápio · ${p.midias.length} foto(s)/vídeo(s)` : "Fora do cardápio online"}${p.controla_estoque ? ` · mínimo ${N(p.estoque_minimo)}` : ""}${p.reservado ? ` · <b>${p.reservado} reservado(s) em pedidos</b>` : ""}</div></td>
           <td class="esc-movel"><span class="tag">${esc(p.categoria)}</span></td>
           <td class="num">${R(p.preco)}</td><td class="num esc-movel">${R(p.custo)}</td>
           <td class="num esc-movel ${margem < 0 ? "neg" : ""}">${margem}%</td>
@@ -1104,7 +1313,7 @@ function modalProduto(id) {
   abrirModal(id ? "Editar produto" : "Novo produto", `
     <label class="campo">Nome<input class="inp" id="p-nome" value="${esc(p.nome)}" maxlength="80"></label>
     <div class="grid2">
-      <label class="campo">Categoria<select class="inp" id="p-cat">${S.config.categorias.map((c) => `<option ${c === p.categoria ? "selected" : ""}>${c}</option>`).join("")}</select></label>
+      <label class="campo">Categoria<select class="inp" id="p-cat" ${id ? "" : `onchange="$('#p-setor').value=this.value==='Bebidas'?'bar':'cozinha'"`}>${S.config.categorias.map((c) => `<option ${c === p.categoria ? "selected" : ""}>${c}</option>`).join("")}</select></label>
       <label class="campo">Preço de venda (R$)<input class="inp" id="p-preco" inputmode="decimal" value="${centParaTexto(p.preco)}"></label>
     </div>
     <label class="campo">Descrição para o cliente <span class="muted" style="font-weight:400">(aparece no cardápio)</span>
@@ -1114,8 +1323,8 @@ function modalProduto(id) {
       <label class="campo">Estoque mínimo (alerta)<input class="inp" id="p-min" type="number" min="0" value="${p.estoque_minimo}"></label>
     </div>
     ${id ? "" : `<label class="campo">Estoque inicial (quantidade)<input class="inp" id="p-est" type="number" min="0" value="0"></label>`}
-    <label class="campo">Sai por (auditoria por câmeras)<select class="inp" id="p-setor">
-      ${[["cozinha", "Cozinha"], ["bar", "Bar"], ["nenhum", "Não conferir (ex.: itens de balcão)"]].map(([k, t]) => `<option value="${k}" ${(p.setor || (p.categoria === "Bebidas" ? "bar" : "cozinha")) === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    <label class="campo">O pedido vai para<select class="inp" id="p-setor">
+      ${[["cozinha", "🍳 Cozinha"], ["bar", "🍺 Bar"], ["nenhum", "Pela categoria, sem conferência por câmera"]].map(([k, t]) => `<option value="${k}" ${(p.setor || (p.categoria === "Bebidas" ? "bar" : "cozinha")) === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
     <label class="check"><input type="checkbox" id="p-controla" ${p.controla_estoque ? "checked" : ""}> Controlar estoque deste produto</label>
     <div class="muted small" style="margin-top:-6px">Desmarque para itens feitos na hora sem contagem (ex.: pratos do dia).</div>
     <label class="check"><input type="checkbox" id="p-cardapio" ${p.no_cardapio ? "checked" : ""}> Mostrar no cardápio online dos clientes</label>
@@ -1134,6 +1343,52 @@ function modalProduto(id) {
     </div>`,
     `${id ? `<button class="btn btn-perigo" style="margin-right:auto" onclick="excluirProduto(this, ${id})">Excluir</button>` : ""}
      <button class="btn" onclick="fecharModal()">${id ? "Fechar" : "Cancelar"}</button><button class="btn btn-pri" onclick="salvarProduto(this, ${id || 0})">${id ? "Salvar" : "Salvar e adicionar fotos"}</button>`, true);
+}
+
+// ---- conferência de cozinha x bar
+const semAcento = (s) => String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const NOME_COMIDA = /\b(porcao|file|frango|tilapia|batata|calabresa|arroz|camarao|merluza|isca|pudim|salada|moqueca|carne|peixe)\b/;
+const NOME_BEBIDA = /\b(cerveja|chopp?|heineken|skol|brahma|original|beats|balde|caipirinha|caipiroska|drink|vodka|smirnoff|sminorff|absolut|gin|dose|shot|whisky|black|gold|ballantines|buchanans?|bucannas|jack daniels|balena|licor|vinho|energetico|enegertico|monster|redbull|red bull|refrigerante|coca|guarana|fanta|sprite|soda|suco|agua|h2o|ice|tea|tonica|gelo)\b/;
+const pareceBebida = (nome) => NOME_BEBIDA.test(semAcento(nome)) && !NOME_COMIDA.test(semAcento(nome));
+const sugestoesBar = () => S.listaSetores.filter((p) => S.setores[p.id] === "cozinha" && pareceBebida(p.nome));
+
+function modalSetores() {
+  S.listaSetores = window._prods.filter((p) => p.ativo).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  S.setores = Object.fromEntries(S.listaSetores.map((p) => [p.id, p.setor_pedido]));
+  S.suspeitos = new Set(sugestoesBar().map((p) => p.id));
+  abrirModal("Cozinha ou bar: para onde vai cada pedido", `
+    <div id="setores-aviso"></div>
+    <input class="inp" id="setores-busca" placeholder="Buscar produto…" oninput="desenharSetores()">
+    <div id="setores-lista"></div>`,
+    `<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn btn-pri" onclick="salvarSetores(this)">Salvar</button>`, true);
+  desenharSetores();
+}
+function desenharSetores() {
+  const n = sugestoesBar().length;
+  $("#setores-aviso").innerHTML = n ? `<div class="aviso"><b>${n} produto(s) com nome de bebida estão indo para a cozinha</b> (marcados em amarelo). Confira e ajuste.
+    <div style="margin-top:6px"><button class="btn btn-sm btn-escuro" onclick="aplicarSugestoes()">Passar os ${n} para o bar</button></div></div>` : "";
+  const termo = semAcento($("#setores-busca").value.trim());
+  const lista = S.listaSetores.filter((p) => !termo || semAcento(p.nome).includes(termo))
+    .sort((a, b) => S.suspeitos.has(b.id) - S.suspeitos.has(a.id));
+  $("#setores-lista").innerHTML = lista.map((p) => `<div class="linha-setor ${S.suspeitos.has(p.id) && S.setores[p.id] === "cozinha" ? "suspeito" : ""}">
+    <div><b>${esc(p.nome)}</b><div class="muted small">${esc(p.categoria)} · ${R(p.preco)}</div></div>
+    <div class="atalhos">${Object.entries(SETORES).map(([k, s]) => `<button class="${S.setores[p.id] === k ? "ativo" : ""}" onclick="marcarSetor(${p.id},'${k}')">${s.icone} ${s.nome}</button>`).join("")}</div>
+  </div>`).join("") || `<div class="vazio">Nenhum produto encontrado.</div>`;
+}
+function marcarSetor(id, setor) { S.setores[id] = setor; desenharSetores(); }
+function aplicarSugestoes() {
+  for (const p of sugestoesBar()) S.setores[p.id] = "bar";
+  desenharSetores();
+  toast("Confira a lista e toque em Salvar.");
+}
+function salvarSetores(btn) {
+  executar(btn, async () => {
+    const mudou = Object.fromEntries(S.listaSetores.filter((p) => S.setores[p.id] !== p.setor_pedido).map((p) => [p.id, S.setores[p.id]]));
+    if (Object.keys(mudou).length) await api("PUT", "/api/produtos/setores", { setores: mudou });
+    fecharModal();
+    toast(Object.keys(mudou).length ? `${Object.keys(mudou).length} produto(s) atualizados ✓` : "Nada foi alterado.");
+    render();
+  });
 }
 
 function htmlMidias(p) {
@@ -1388,6 +1643,254 @@ function excluirDespesa(btn, id) {
   executar(btn, async () => { await api("DELETE", `/api/despesas/${id}`); toast("Despesa excluída."); window._recarregarFin(); });
 }
 
+// ------------------------------------------- admin: calculadora de preços
+const UNIDADES = ["kg", "g", "L", "ml", "un"];
+const FATOR = { kg: ["peso", 1000], g: ["peso", 1], L: ["volume", 1000], ml: ["volume", 1], un: ["un", 1] };
+const ROTULOS_CALC = {
+  perdas: ["Perdas e desperdício", "aparas, quebra, o que estraga"],
+  fixas: ["Despesas fixas", "aluguel, salários, luz, água, gás…"],
+  impostos: ["Impostos", "sobre a venda"],
+  cartao: ["Taxa de cartão / app", "média das maquininhas e aplicativos"],
+  margem: ["Lucro desejado", "quanto quer que sobre de cada venda"],
+};
+const lerNumero = (s) => {
+  const n = Number(String(s ?? "").trim().replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+  return isFinite(n) && n >= 0 ? n : 0;
+};
+const numTexto = (n) => (n ? String(n).replace(".", ",") : "");
+const itemVazio = () => ({ nome: "", qtd: 0, unidade: "kg", preco: 0, uso: 0, uso_unidade: "g" });
+const precoPsicologico = (c) => (c > 0 ? Math.ceil((c - 90) / 100) * 100 + 90 : 0); // próximo valor terminado em ,90
+
+/* Todas as contas ficam aqui. Valores em centavos, percentuais de 0 a 99. */
+function calcularPreco(f) {
+  const itens = f.itens.map((i) => {
+    const [tipo, fator] = FATOR[i.unidade], [tipoUso, fatorUso] = FATOR[i.uso_unidade];
+    const erro = i.uso && tipo !== tipoUso ? "unidades diferentes" : i.uso && i.preco && !i.qtd ? "falta a quantidade comprada" : "";
+    return { erro, custo: !erro && i.qtd ? (i.preco * i.uso * fatorUso) / (i.qtd * fator) : 0 };
+  });
+  const insumos = itens.reduce((s, i) => s + i.custo, 0) / (f.rendimento || 1);
+  const perdas = (insumos * f.perdas) / 100;
+  const custo = Math.round(insumos + perdas + f.extras);
+  const taxas = f.fixas + f.impostos + f.cartao;
+  const dividir = (pct) => (pct < 100 ? Math.ceil(custo / (1 - pct / 100) - 1e-6) : 0);
+  const ideal = dividir(taxas + f.margem);
+  return { itens, insumos, perdas, custo, taxas, minimo: dividir(taxas), ideal, sugerido: precoPsicologico(ideal),
+    erro: itens.some((i) => i.erro) ? "Confira os itens marcados em vermelho." : taxas + f.margem >= 100 ? "Despesas, impostos, cartão e lucro somam 100% ou mais. Reduza algum percentual." : "" };
+}
+// quanto sobra vendendo por um preço qualquer
+function resultadoDoPreco(preco, custo, taxas) {
+  const lucro = Math.round(preco - custo - (preco * taxas) / 100);
+  return { lucro, margem: preco ? (lucro / preco) * 100 : 0 };
+}
+const pct = (n) => `${n.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
+
+S.calc = { aba: "item", produto: "", ficha: null, busca: "", teste: "" };
+
+function fichaDoProduto(id) {
+  const d = S.calc.dados, salva = d.fichas[id];
+  if (salva) return JSON.parse(JSON.stringify(salva));
+  const p = d.produtos.find((x) => x.id === Number(id));
+  // sem ficha: começa pelo custo que já está no cadastro, se houver
+  return { itens: p?.custo ? [{ nome: "Custo já cadastrado", qtd: 1, unidade: "un", preco: p.custo, uso: 1, uso_unidade: "un" }] : [itemVazio()], rendimento: 1, extras: 0, ...d.padrao };
+}
+
+VIEWS.calculadora = async () => {
+  S.calc.dados = await api("GET", "/api/calculadora");
+  if (S.calc.produto && !S.calc.dados.produtos.some((p) => p.id === Number(S.calc.produto))) { S.calc.produto = ""; S.calc.ficha = null; }
+  if (!S.calc.ficha) S.calc.ficha = fichaDoProduto(S.calc.produto);
+  desenharCalculadora();
+};
+
+function desenharCalculadora() {
+  const abas = [["item", "Calcular um item"], ["lista", "Preços de todos os itens"]];
+  $("#conteudo").innerHTML = `
+  <div class="pilha" style="max-width:960px">
+    <div class="atalhos">${abas.map(([k, t]) => `<button class="${S.calc.aba === k ? "ativo" : ""}" onclick="S.calc.aba='${k}';desenharCalculadora()">${t}</button>`).join("")}</div>
+    <div id="calc-corpo" class="pilha"></div>
+  </div>`;
+  if (S.calc.aba === "lista") desenharListaPrecos(); else desenharFicha();
+}
+
+function desenharFicha() {
+  const { dados: d, ficha: f, produto } = S.calc;
+  const insumos = [...new Set(Object.values(d.fichas).flatMap((x) => x.itens.map((i) => i.nome)).filter(Boolean))].sort();
+  const selUn = (i, campo) => `<select class="inp" onchange="calcItem(${i},'${campo}',this.value)">${UNIDADES.map((u) => `<option ${f.itens[i][campo] === u ? "selected" : ""}>${u}</option>`).join("")}</select>`;
+  const campoPct = (k) => `<label class="campo">${ROTULOS_CALC[k][0]} (%)<input class="inp" inputmode="decimal" value="${numTexto(f[k])}" placeholder="0" oninput="S.calc.ficha.${k}=lerNumero(this.value);calcResultado()"><span class="muted small">${ROTULOS_CALC[k][1]}</span></label>`;
+  const u = d.ultimos_30_dias;
+  $("#calc-corpo").innerHTML = `
+    <div class="card"><div class="card-corpo pilha" style="gap:10px">
+      <label class="campo">Qual item?<select class="inp" onchange="calcProduto(this.value)">
+        <option value="">Item novo / só calcular (não salva)</option>
+        ${d.produtos.map((p) => `<option value="${p.id}" ${Number(produto) === p.id ? "selected" : ""}>${esc(p.nome)} · ${esc(p.categoria)}${d.fichas[p.id] ? " ✓" : ""}</option>`).join("")}</select></label>
+    </div></div>
+    <div class="card"><div class="card-cab"><h3>1. O que vai no item</h3></div><div class="card-corpo pilha" style="gap:10px">
+      <div class="muted small">Diga quanto você comprou, quanto pagou e quanto usa. Ex.: comprou <b>5 kg</b> de filé por <b>R$ 160,00</b> e usa <b>600 g</b> na porção. Para revender (lata, garrafa): comprou 12 un, usa 1 un.</div>
+      <datalist id="calc-insumos">${insumos.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      ${f.itens.map((it, i) => `<div class="insumo" id="insumo-${i}">
+        <label class="campo nome">Ingrediente<input class="inp" list="calc-insumos" value="${esc(it.nome)}" maxlength="60" placeholder="Ex.: filé de tilápia" oninput="S.calc.ficha.itens[${i}].nome=this.value" onchange="calcLembrar(${i})"></label>
+        <label class="campo">Comprei<span class="qtd-un"><input class="inp" inputmode="decimal" value="${numTexto(it.qtd)}" placeholder="5" oninput="calcItem(${i},'qtd',this.value)">${selUn(i, "unidade")}</span></label>
+        <label class="campo">Paguei (R$)<input class="inp" inputmode="decimal" value="${it.preco ? centParaTexto(it.preco) : ""}" placeholder="0,00" oninput="calcItem(${i},'preco',this.value)"></label>
+        <label class="campo">Uso no item<span class="qtd-un"><input class="inp" inputmode="decimal" value="${numTexto(it.uso)}" placeholder="600" oninput="calcItem(${i},'uso',this.value)">${selUn(i, "uso_unidade")}</span></label>
+        <div class="custo-insumo"><b class="tnum" id="custo-${i}"></b><button class="btn btn-sm btn-perigo" onclick="calcRemover(${i})" aria-label="Remover ingrediente">Remover</button></div>
+      </div>`).join("")}
+      <div><button class="btn" onclick="calcAdicionar()">+ Ingrediente</button></div>
+      <div class="grid2">
+        <label class="campo">Esta receita rende quantas unidades?<input class="inp" inputmode="decimal" value="${numTexto(f.rendimento)}" oninput="S.calc.ficha.rendimento=lerNumero(this.value)||1;calcResultado()"></label>
+        <label class="campo">Outros custos por unidade (R$)<input class="inp" inputmode="decimal" value="${f.extras ? centParaTexto(f.extras) : ""}" placeholder="Embalagem, canudo, gelo…" oninput="S.calc.ficha.extras=parseMoeda(this.value)||0;calcResultado()"></label>
+      </div>
+    </div></div>
+    <div class="card"><div class="card-cab"><h3>2. Percentuais do restaurante</h3><div class="dir"><button class="btn btn-sm" onclick="calcSalvarPadrao(this)">Usar como padrão</button></div></div><div class="card-corpo pilha" style="gap:10px">
+      <div class="grid-pct">${Object.keys(ROTULOS_CALC).map(campoPct).join("")}</div>
+      <div class="muted small">Os valores iniciais são só um ponto de partida: troque pelos do seu restaurante (seu contador informa os impostos).${u.receita && u.despesas ? ` Nos últimos 30 dias, as despesas lançadas foram <b>${pct((u.despesas / u.receita) * 100)}</b> das vendas (${R(u.despesas)} de ${R(u.receita)}); com poucos dias ou despesas não lançadas, esse número engana.` : ""}</div>
+    </div></div>
+    <div class="card"><div class="card-cab"><h3>3. Quanto cobrar</h3></div><div class="card-corpo pilha" style="gap:12px" id="calc-resultado"></div></div>`;
+  calcResultado();
+}
+
+function calcResultado() {
+  const f = S.calc.ficha, r = calcularPreco(f);
+  r.itens.forEach((i, n) => {
+    const el = $(`#custo-${n}`);
+    if (el) el.textContent = i.erro || R(i.custo);
+    $(`#insumo-${n}`)?.classList.toggle("com-erro", !!i.erro);
+  });
+  const alvo = $("#calc-resultado");
+  if (!alvo) return;
+  if (r.erro) { alvo.innerHTML = `<div class="erro">${r.erro}</div>`; return; }
+  if (!r.custo) { alvo.innerHTML = `<div class="vazio">Preencha os ingredientes para ver o preço.</div>`; return; }
+  const p = S.calc.dados.produtos.find((x) => x.id === Number(S.calc.produto));
+  const linha = (rot, v, cls = "") => `<div class="total-linha small ${cls}"><span>${rot}</span><span class="tnum">${v}</span></div>`;
+  const sug = resultadoDoPreco(r.sugerido, r.custo, r.taxas);
+  const doAtual = p?.preco ? resultadoDoPreco(p.preco, r.custo, r.taxas) : null;
+  alvo.innerHTML = `
+    <div class="kpis">
+      <div class="card kpi"><div class="rot">Custo de cada unidade</div><div class="val">${R(r.custo)}</div><div class="sub">ingredientes ${R(r.insumos)}${r.perdas ? ` + perdas ${R(r.perdas)}` : ""}${f.extras ? ` + outros ${R(f.extras)}` : ""}</div></div>
+      <div class="card kpi"><div class="rot">Preço mínimo (sem lucro)</div><div class="val">${R(r.minimo)}</div><div class="sub">abaixo disso, dá prejuízo</div></div>
+      <div class="card kpi destaque"><div class="rot">Preço sugerido</div><div class="val">${R(r.sugerido)}</div><div class="sub">exato: ${R(r.ideal)} · sobram ${R(sug.lucro)} (${pct(sug.margem)})</div></div>
+    </div>
+    <div>${linha("Custo do item", R(r.custo))}${linha(`Despesas fixas (${pct(f.fixas)})`, R((r.sugerido * f.fixas) / 100))}${linha(`Impostos (${pct(f.impostos)})`, R((r.sugerido * f.impostos) / 100))}${linha(`Cartão / app (${pct(f.cartao)})`, R((r.sugerido * f.cartao) / 100))}${linha("Lucro", R(sug.lucro))}<div class="total-linha"><span style="font-weight:600">Preço sugerido</span><span class="v">${R(r.sugerido)}</span></div></div>
+    ${doAtual ? `<div class="aviso">Preço de hoje no sistema: <b>${R(p.preco)}</b> → ${doAtual.lucro >= 0 ? `sobram <b>${R(doAtual.lucro)}</b> (${pct(doAtual.margem)})` : `<b class="neg">prejuízo de ${R(-doAtual.lucro)}</b>`} por unidade.</div>` : ""}
+    <label class="campo">E se eu cobrar (R$)<input class="inp" inputmode="decimal" value="${esc(S.calc.teste)}" placeholder="Digite um preço para testar" oninput="S.calc.teste=this.value;calcTestar()"></label>
+    <div id="calc-teste"></div>
+    ${p ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" onclick="calcSalvar(this, false)">Salvar a ficha</button>
+      <button class="btn btn-escuro" onclick="calcSalvar(this, true)">Salvar e atualizar o custo (${R(r.custo)})</button>
+      <button class="btn btn-pri" onclick="calcNovoPreco()">Salvar custo e mudar o preço</button></div>
+      <div class="muted small">O preço do cardápio só muda se você tocar no botão laranja e confirmar.</div>`
+    : `<div class="muted small">Para guardar a ficha, escolha um produto cadastrado no topo da tela.</div>`}`;
+  calcTestar();
+}
+
+function calcTestar() {
+  const r = calcularPreco(S.calc.ficha), v = parseMoeda(S.calc.teste), el = $("#calc-teste");
+  if (!el) return;
+  if (!v) { el.innerHTML = ""; return; }
+  const x = resultadoDoPreco(v, r.custo, r.taxas);
+  el.innerHTML = `<div class="aviso">Cobrando <b>${R(v)}</b>: ${x.lucro >= 0 ? `sobram <b>${R(x.lucro)}</b> (${pct(x.margem)})` : `<b class="neg">prejuízo de ${R(-x.lucro)}</b>`} por unidade.</div>`;
+}
+function calcItem(i, campo, valor) {
+  const it = S.calc.ficha.itens[i];
+  it[campo] = campo === "preco" ? parseMoeda(valor) || 0 : campo === "qtd" || campo === "uso" ? lerNumero(valor) : valor;
+  calcResultado();
+}
+// ingrediente já usado em outra ficha: traz a última compra
+function calcLembrar(i) {
+  const it = S.calc.ficha.itens[i];
+  if (it.preco || it.qtd) return;
+  const antigo = Object.values(S.calc.dados.fichas).flatMap((f) => f.itens).find((x) => x.nome.trim().toLowerCase() === it.nome.trim().toLowerCase());
+  if (!antigo) return;
+  Object.assign(it, { qtd: antigo.qtd, unidade: antigo.unidade, preco: antigo.preco, uso_unidade: antigo.uso_unidade });
+  desenharFicha();
+}
+function calcAdicionar() { S.calc.ficha.itens.push(itemVazio()); desenharFicha(); }
+function calcRemover(i) {
+  S.calc.ficha.itens.splice(i, 1);
+  if (!S.calc.ficha.itens.length) S.calc.ficha.itens.push(itemVazio());
+  desenharFicha();
+}
+function calcProduto(id) {
+  S.calc.produto = id;
+  S.calc.ficha = fichaDoProduto(id);
+  S.calc.teste = "";
+  desenharFicha();
+}
+function calcSalvarPadrao(btn) {
+  executar(btn, async () => {
+    const p = Object.fromEntries(Object.keys(ROTULOS_CALC).map((k) => [k, S.calc.ficha[k]]));
+    await api("PUT", "/api/calculadora/padrao", p);
+    S.calc.dados.padrao = p;
+    toast("Percentuais salvos como padrão ✓");
+  });
+}
+function calcSalvar(btn, comCusto, preco = null) {
+  const id = Number(S.calc.produto);
+  const r = calcularPreco(S.calc.ficha);
+  executar(btn, async () => {
+    await api("PUT", `/api/calculadora/ficha/${id}`, { ficha: S.calc.ficha, custo: comCusto ? r.custo : null, preco });
+    fecharModal();
+    toast(preco !== null ? "Ficha, custo e preço salvos ✓" : comCusto ? "Ficha e custo salvos ✓" : "Ficha salva ✓");
+    S.calc.dados = await api("GET", "/api/calculadora");
+    desenharFicha();
+  });
+}
+// mudar o preço do cardápio sempre pede confirmação
+function calcNovoPreco() {
+  const p = S.calc.dados.produtos.find((x) => x.id === Number(S.calc.produto));
+  const r = calcularPreco(S.calc.ficha);
+  abrirModal(`Mudar o preço · ${esc(p.nome)}`, `
+    <div class="muted">Preço de hoje: <b>${R(p.preco)}</b>. O novo preço vale para os próximos pedidos e para o cardápio.</div>
+    <label class="campo">Novo preço (R$)<input class="inp" id="calc-preco-novo" inputmode="decimal" value="${centParaTexto(parseMoeda(S.calc.teste) || r.sugerido)}"></label>`,
+    `<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn btn-pri" onclick="calcConfirmarPreco(this)">Salvar custo e preço</button>`);
+}
+function calcConfirmarPreco(btn) {
+  const preco = parseMoeda($("#calc-preco-novo").value);
+  if (!preco) return erroModal("Preço inválido. Use o formato 45,90.");
+  calcSalvar(btn, true, preco);
+}
+
+function desenharListaPrecos() {
+  const d = S.calc.dados;
+  const termo = semAcento(S.calc.busca.trim());
+  const todos = d.produtos.map((p) => {
+    const f = d.fichas[p.id];
+    // com ficha: usa a ficha; sem ficha: usa o custo do cadastro e os percentuais padrão
+    const base = f || { itens: [], rendimento: 1, extras: p.custo, ...d.padrao };
+    const r = calcularPreco(base);
+    const custo = f ? r.custo : p.custo;
+    const taxas = base.fixas + base.impostos + base.cartao;
+    const sugerido = custo && !r.erro ? (f ? r.sugerido : precoPsicologico(Math.ceil(custo / (1 - (taxas + base.margem) / 100) - 1e-6))) : 0;
+    return { ...p, custoCalc: custo, sugerido: taxas + base.margem < 100 ? sugerido : 0, atual: custo ? resultadoDoPreco(p.preco, custo, taxas) : null, ficha: !!f };
+  });
+  const semCusto = todos.filter((p) => !p.custoCalc).length;
+  const prejuizo = todos.filter((p) => p.atual && p.atual.lucro < 0).length;
+  const abaixo = todos.filter((p) => p.sugerido && p.atual.lucro >= 0 && p.preco < p.sugerido).length;
+  const lista = todos.filter((p) => !termo || semAcento(p.nome).includes(termo));
+  if (!$("#calc-lista")) {
+    $("#calc-corpo").innerHTML = `
+      <div id="calc-kpis" class="kpis"></div>
+      <div class="card"><div class="card-corpo"><input class="inp" placeholder="Buscar produto…" value="${esc(S.calc.busca)}" oninput="S.calc.busca=this.value;desenharListaPrecos()"></div><div class="tabela-wrap" id="calc-lista"></div></div>
+      <div class="muted small">Itens sem ficha usam o custo do cadastro e os percentuais padrão. O lucro considera despesas fixas, impostos e cartão.</div>`;
+  }
+  $("#calc-kpis").innerHTML = `
+    <div class="card kpi"><div class="rot">Sem custo informado</div><div class="val ${semCusto ? "neg" : ""}">${N(semCusto)}</div><div class="sub">toque em Calcular para preencher</div></div>
+    <div class="card kpi"><div class="rot">Dando prejuízo</div><div class="val ${prejuizo ? "neg" : ""}">${N(prejuizo)}</div></div>
+    <div class="card kpi"><div class="rot">Abaixo do preço sugerido</div><div class="val">${N(abaixo)}</div></div>`;
+  $("#calc-lista").innerHTML = `<table><thead><tr><th>Produto</th><th class="num">Custo</th><th class="num">Preço hoje</th><th class="num">Lucro hoje</th><th class="num">Sugerido</th><th></th></tr></thead>
+    <tbody>${lista.map((p) => `<tr><td><b>${esc(p.nome)}</b><div class="muted small">${esc(p.categoria)}${p.ficha ? " · com ficha" : ""}</div></td>
+      <td class="num">${p.custoCalc ? R(p.custoCalc) : '<span class="tag alerta">informar</span>'}</td>
+      <td class="num">${R(p.preco)}</td>
+      <td class="num ${p.atual && p.atual.lucro < 0 ? "neg" : ""}">${p.atual ? `${R(p.atual.lucro)}<div class="small">${pct(p.atual.margem)}</div>` : "—"}</td>
+      <td class="num"><b>${p.sugerido ? R(p.sugerido) : "—"}</b></td>
+      <td style="text-align:right"><button class="btn btn-sm btn-pri" onclick="S.calc.aba='item';calcAbrir(${p.id})">Calcular</button></td></tr>`).join("") || `<tr><td colspan="6" class="vazio">Nenhum produto encontrado.</td></tr>`}</tbody></table>`;
+}
+function calcAbrir(id) {
+  S.calc.produto = String(id);
+  S.calc.ficha = fichaDoProduto(id);
+  S.calc.teste = "";
+  desenharCalculadora();
+  window.scrollTo(0, 0);
+}
+
 // -------------------------------------------------------- admin: usuários
 VIEWS.usuarios = async () => {
   const us = await api("GET", "/api/usuarios");
@@ -1395,13 +1898,13 @@ VIEWS.usuarios = async () => {
   $("#topo-dir").innerHTML = `<button class="btn btn-pri" onclick="modalUsuario()">+ Novo usuário</button>`;
   $("#conteudo").innerHTML = `
   <div class="pilha">
-    <div class="aviso"><b>Funcionários</b> só fazem pedidos, dão baixa (entregue), cancelam com justificativa antes da entrega, informam pedido errado e mostram o cardápio. Não veem nenhum valor. <b>Administradores</b> acessam tudo, recebem os pagamentos e fecham as mesas.</div>
+    <div class="aviso"><b>Atendentes</b> fazem pedidos, colocam o nome do cliente, trocam de mesa, dão baixa (entregue), cancelam com justificativa antes da entrega, informam pedido errado e mostram o cardápio. Não veem nenhum valor.<br><b>Cobrança</b> vê as mesas e o valor de cada comanda, imprime a conta, recebe pagamento antecipado, recebe e fecha a mesa. Não faz pedidos e não vê o financeiro.<br><b>Administradores</b> acessam tudo.</div>
     <div class="card"><div class="tabela-wrap"><table>
       <thead><tr><th>Nome</th><th>Usuário (login)</th><th>Perfil</th><th>Situação</th><th>Cadastrado em</th><th></th></tr></thead>
       <tbody>${us.map((u) => `<tr class="${u.ativo ? "" : "inativo"}">
         <td><b>${esc(u.nome)}</b>${u.id === S.usuario.id ? ' <span class="muted small">(você)</span>' : ""}</td>
         <td>${esc(u.login)}</td>
-        <td>${u.perfil === "admin" ? '<span class="tag admin">Administrador</span>' : '<span class="tag">Funcionário</span>'}</td>
+        <td><span class="tag ${u.perfil === "admin" ? "admin" : u.perfil === "caixa" ? "alerta" : ""}">${PERFIS[u.perfil]}</span></td>
         <td>${u.ativo ? '<span class="tag ok">Ativo</span>' : '<span class="tag ruim">Desativado</span>'}${u.trocar_senha && u.ativo ? ' <span class="tag alerta">senha provisória</span>' : ""}</td>
         <td class="small">${dataBR(u.criado_em)}</td>
         <td style="text-align:right"><button class="btn btn-sm" onclick="modalUsuario(${u.id})">Editar</button></td>
@@ -1417,11 +1920,10 @@ function modalUsuario(id) {
     <div class="grid2">
       <label class="campo">Usuário (login)<input class="inp" id="u-login" value="${esc(u.login)}" ${id ? "disabled" : ""} autocapitalize="none" placeholder="ex.: maria"></label>
       <label class="campo">Perfil<select class="inp" id="u-perfil">
-        <option value="funcionario" ${u.perfil === "funcionario" ? "selected" : ""}>Funcionário</option>
-        <option value="admin" ${u.perfil === "admin" ? "selected" : ""}>Administrador</option></select></label>
+        ${["funcionario", "caixa", "admin"].map((k) => `<option value="${k}" ${u.perfil === k ? "selected" : ""}>${PERFIS[k]}</option>`).join("")}</select></label>
     </div>
     <label class="campo">${id ? "Redefinir senha (deixe em branco para manter)" : "Senha provisória (mín. 6 caracteres)"}<input class="inp" id="u-senha" type="text" autocomplete="off"></label>
-    <div class="muted small" style="margin-top:-6px">O funcionário deverá criar a própria senha no primeiro acesso.</div>
+    <div class="muted small" style="margin-top:-6px">A pessoa deverá criar a própria senha no primeiro acesso.</div>
     ${id ? `<label class="check"><input type="checkbox" id="u-ativo" ${u.ativo ? "checked" : ""}> Usuário ativo (desmarque para bloquear o acesso)</label>` : ""}`,
     `<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn btn-pri" onclick="salvarUsuario(this, ${id || 0})">Salvar</button>`);
 }
@@ -1487,14 +1989,16 @@ function htmlLinkSite(d) {
   const equipe = c.acesso_remoto_equipe === "1";
   const peloMundo = internet && equipe;
   const servidor = peloMundo ? internet : `http://${d.ip_local}:${d.porta}`;
-  const link = `${c.site_url}?servidor=${encodeURIComponent(servidor)}`;
+  const dominio = peloMundo && c.tunel_modo === "fixo"; // com endereço fixo, o celular abre direto
+  const link = dominio ? internet : `${c.site_url}?servidor=${encodeURIComponent(servidor)}`;
   const ligando = ["conectando", "baixando"].includes(d.tunel.estado);
   return `<div class="card"><div class="card-cab"><h3>🔗 Link do site para a equipe (tempo real)</h3><div class="dir"><span class="tag ${peloMundo ? "ok" : "alerta"}">${peloMundo ? "Funciona pela internet" : ligando ? "Ligando…" : "Só no Wi-Fi do restaurante"}</span></div></div>
     <div class="card-corpo pilha" style="gap:12px">
-      <div>O link do GitHub abre <b>este mesmo sistema</b>: o que for feito no celular aparece no computador, e vice-versa. No celular do funcionário, aponte a câmera para o QR Code e toque em <b>Conectar</b>.</div>
+      <div>O link abre <b>este mesmo sistema</b>: o que for feito no celular aparece no computador, e vice-versa. No celular do funcionário, aponte a câmera para o QR Code${dominio ? "" : " e toque em <b>Conectar</b>"}.</div>
       <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center"><div class="qr-box">${gerarQR(link, 170)}</div>
         <div class="pilha" style="gap:8px;flex:1;min-width:220px"><div class="link-grande" style="font-size:14px;word-break:break-all">${esc(link)}</div>
           <div class="muted small">Computador do caixa: <b>${esc(servidor)}</b></div>
+          <div class="muted small">📲 App para Android: <a href="${esc(c.site_url)}app/ReiDaTilapia.apk" target="_blank" rel="noopener">baixar o APK</a>. No app, informe o endereço acima.</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="copiarTexto('${esc(link)}')">Copiar link</button>
           ${peloMundo ? "" : `<button class="btn btn-sm btn-pri" onclick="ligarInternetEquipe(this)" ${ligando ? "disabled" : ""}>Ligar acesso pela internet</button>`}</div></div></div>
       ${d.tunel.erro ? `<div class="erro">${esc(d.tunel.erro)}</div>` : ""}
@@ -1608,9 +2112,9 @@ async function atualizarAoVivo() {
   try {
     if ($("#modal-raiz .modal")) {
       const m = S.modal;
-      if (!m) return; // janela de formulário aberta: atualiza depois que fechar
+      if (!m || S.revModal === rev) return; // janela de formulário aberta: atualiza depois que fechar
       let c;
-      try { c = await api("GET", `/api/contas/${m.id}`); } catch (e) { fecharModal(); toast(e.message, true); return; }
+      try { c = await api("GET", `/api/contas/${m.id}`); } catch (e) { if (!e.telaTrocada) { fecharModal(); toast(e.message, true); } return; }
       if (S.modal !== m) return;
       if (m.tipo === "conta") {
         const rolagem = $("#modal-raiz .modal-corpo").scrollTop;
@@ -1619,12 +2123,12 @@ async function atualizarAoVivo() {
       } else if (c.status !== "aberta") {
         fecharModal();
         toast("Esta mesa já foi fechada em outro aparelho.");
-      } else if (c.total !== window._conta.total) {
+      } else if (c.total !== window._conta.total || c.pago !== window._conta.pago) {
         window._conta = c;
         modalFecharConta(true);
         toast("A conta mudou: confira o novo total.");
       }
-      S.revVista = rev;
+      S.revModal = rev;
       return;
     }
     if (!TELAS_AO_VIVO.includes(S.tela) || !$("#conteudo")) { S.revVista = rev; return; }
@@ -1671,9 +2175,9 @@ async function verificarPedidos() {
   avisoConexao(false);
   if (S.revVista === undefined) S.revVista = r.rev;
   S.rev = r.rev;
-  const chegouNovo = S.ultimoPedido !== null && r.ultimo > S.ultimoPedido;
+  const chegouNovo = podePedir() && S.ultimoPedido !== null && r.ultimo > S.ultimoPedido;
   S.ultimoPedido = r.ultimo;
-  S.novos = r.novos;
+  S.novos = podePedir() ? r.novos : 0; // a cobrança não recebe o alarme de pedidos
   const antes = S.errosPend;
   S.errosPend = isAdmin() ? r.erros_pendentes || 0 : 0;
   atualizarBadges();
@@ -1685,7 +2189,7 @@ async function verificarPedidos() {
     tocarAlerta();
     toast("🔔 Novo pedido chegou!");
     S.ultimoAlerta = Date.now();
-  } else if (r.novos > 0 && Date.now() - (S.ultimoAlerta || 0) > 30000) {
+  } else if (S.novos > 0 && Date.now() - (S.ultimoAlerta || 0) > 30000) {
     tocarAlerta(); // lembra a cada 30s enquanto houver pedido aguardando
     S.ultimoAlerta = Date.now();
   }
@@ -1708,6 +2212,16 @@ const PROXIMOS = {
 };
 const ROTULO_FIM = { mesa: "Servido", retirada: "Retirado", delivery: "Entregue" };
 S.filtroPedidos = "abertos";
+S.setorPed = store("rt_setor") || ""; // cada aparelho lembra se é da cozinha ou do bar
+const temSetor = (p, s) => (p.setor ? p.setor === s : p.itens.some((i) => i.setor === s));
+function escolherSetor(s) { S.setorPed = s; store("rt_setor", s || null); VIEWS.pedidos(); }
+const setoresDoPedido = (p) => Object.keys(SETORES).filter((s) => temSetor(p, s));
+function htmlItensPedido(p) {
+  const item = (i) => `<div><b>${i.quantidade}×</b> ${esc(i.nome)}${i.observacao ? `<div class="obs">↳ ${esc(i.observacao)}</div>` : ""}</div>`;
+  const setores = setoresDoPedido(p);
+  if (setores.length < 2) return p.itens.map(item).join("");
+  return setores.map((s) => `${tituloSetor(s)}${p.itens.filter((i) => i.setor === s).map(item).join("")}`).join("");
+}
 
 function minutosDesde(ts) {
   const d = new Date(ts.replace(" ", "T"));
@@ -1718,8 +2232,10 @@ function htmlPedido(p) {
   const botoes = (PROXIMOS[p.status] || [])
     .filter(([s]) => !(s === "saiu" && p.tipo !== "delivery"))
     .map(([s, t, cls]) => {
-      const texto = s === "entregue" ? ROTULO_FIM[p.tipo] : t;
-      const classe = s === "entregue" && p.tipo !== "delivery" && p.status === "pronto" ? "btn-pri" : cls;
+      const setor = SETORES[p.setor] ? ` · ${SETORES[p.setor].nome.toUpperCase()}` : "";
+      const texto = s === "entregue" ? ROTULO_FIM[p.tipo] + setor : t;
+      let classe = s === "entregue" && p.tipo !== "delivery" && p.status === "pronto" ? "btn-pri" : cls;
+      if (s === "entregue" && SETORES[p.setor]) classe = `btn-pri btn-${p.setor}`;
       return `<button class="btn ${classe}" onclick="mudarPedido(this, ${p.id}, '${s}')">${texto}</button>`;
     }).join("");
   const podeCancelar = true; // o funcionário cancela com justificativa; o servidor confere
@@ -1730,6 +2246,7 @@ function htmlPedido(p) {
   const cls = { novo: "alerta", aceito: "", preparo: "", pronto: "ok", saiu: "ok", entregue: "ok", cancelado: "ruim" }[p.status];
   return `
   <div class="card pedido ${p.status === "novo" ? "pedido-novo" : ""}">
+    <div class="faixa-setor ${setoresDoPedido(p).length === 1 ? "setor-" + setoresDoPedido(p)[0] : ""}">${setoresDoPedido(p).map((s) => `${SETORES[s].icone} ${SETORES[s].nome.toUpperCase()}`).join(" + ")}</div>
     <div class="ped-cab">
       <b>#${p.id}</b>
       <span class="tag ${p.tipo === "delivery" ? "admin" : ""}">${esc(p.tipo_rotulo)}${p.mesa ? " " + esc(p.mesa) : ""}</span>
@@ -1737,9 +2254,10 @@ function htmlPedido(p) {
       <span class="muted small ${atrasado ? "neg" : ""}" style="margin-left:auto">${horaBR(p.criado_em)} · há ${min} min</span>
     </div>
     <div class="ped-corpo">
-      <div><span class="tag">${p.origem === "equipe" ? "Equipe" : "Cardápio"}</span> <b>${esc(p.cliente_nome)}</b>${p.telefone ? ` · <a href="${wa}" target="_blank" rel="noopener">${esc(p.telefone)}</a>` : ""}</div>
+      ${p.veio_de && !["entregue", "cancelado"].includes(p.status) ? `<div><span class="tag alerta">🔁 Mudou de mesa: estava em ${esc(p.veio_de)}</span></div>` : ""}
+      <div><span class="tag">${p.origem === "equipe" ? "Equipe" : "Cardápio"}</span> <b>${esc(p.cliente_nome || p.cliente_mesa)}</b>${p.telefone ? ` · <a href="${wa}" target="_blank" rel="noopener">${esc(p.telefone)}</a>` : ""}</div>
       ${p.endereco ? `<div class="ped-end">📍 ${esc(p.endereco)}${p.referencia ? ` <span class="muted">(${esc(p.referencia)})</span>` : ""}</div>` : ""}
-      <div class="ped-itens">${p.itens.map((i) => `<div><b>${i.quantidade}×</b> ${esc(i.nome)}${i.observacao ? `<div class="obs">↳ ${esc(i.observacao)}</div>` : ""}</div>`).join("")}</div>
+      <div class="ped-itens">${htmlItensPedido(p)}</div>
       ${p.observacao ? `<div class="obs-geral">Obs.: ${esc(p.observacao)}</div>` : ""}
       <div class="ped-total ${isAdmin() ? "" : "hidden"}">
         <span>${esc(p.pagamento)}${p.troco_para ? ` · troco p/ ${R(p.troco_para)} (devolver ${R(p.troco_para - p.total)})` : ""}${p.taxa_entrega ? ` · taxa ${R(p.taxa_entrega)}` : ""}</span>
@@ -1758,8 +2276,9 @@ function htmlPedido(p) {
 }
 
 VIEWS.pedidos = async (silencioso) => {
-  const lista = await api("GET", `/api/pedidos?filtro=${S.filtroPedidos}`);
-  window._pedidos = lista;
+  const todos = await api("GET", `/api/pedidos?filtro=${S.filtroPedidos}`);
+  window._pedidos = todos;
+  const lista = S.setorPed ? todos.filter((p) => temSetor(p, S.setorPed)) : todos;
   const res = await api("GET", "/api/pedidos/resumo");
   if (!$("#conteudo")) return;
   $("#topo-dir").innerHTML = `
@@ -1767,8 +2286,9 @@ VIEWS.pedidos = async (silencioso) => {
       <button class="${S.filtroPedidos === "abertos" ? "ativo" : ""}" onclick="S.filtroPedidos='abertos';VIEWS.pedidos()">Em aberto</button>
       <button class="${S.filtroPedidos === "finalizados" ? "ativo" : ""}" onclick="S.filtroPedidos='finalizados';VIEWS.pedidos()">Finalizados hoje</button>
     </div>
-    <button class="btn btn-sm" onclick="S.somMudo=!S.somMudo;store('rt_mudo', S.somMudo?'1':'0');VIEWS.pedidos(true)">${S.somMudo ? "🔕 Som desligado" : "🔔 Som ligado"}</button>
-    ${isAdmin() ? `<button class="btn btn-sm ${res.loja_aberta ? "" : "btn-escuro"}" onclick="alternarLoja(${res.loja_aberta ? 0 : 1})">${res.loja_aberta ? "Pausar pedidos" : "Reabrir pedidos"}</button>` : ""}`;
+    <button class="btn btn-sm" onclick="S.somMudo=!S.somMudo;store('rt_mudo', S.somMudo?'1':'0');VIEWS.pedidos(true)">${S.somMudo ? "🔕 Som desligado" : "🔔 Som ligado"}</button>`;
+  const abas = [["", "Todos"], ...Object.entries(SETORES).map(([k, s]) => [k, `${s.icone} ${s.nome}`])];
+  const seletor = `<div class="abas-setor">${abas.map(([k, t]) => `<button class="${S.setorPed === k ? "ativo" : ""} ${k ? "setor-" + k : ""}" onclick="escolherSetor('${k}')">${t} <span class="tag">${todos.filter((p) => !k || temSetor(p, k)).length}</span></button>`).join("")}</div>`;
   let corpo;
   if (S.filtroPedidos === "abertos") {
     const col = (titulo, sts) => {
@@ -1776,7 +2296,6 @@ VIEWS.pedidos = async (silencioso) => {
       return `<div class="coluna-ped"><div class="coluna-tit">${titulo} <span class="tag">${ps.length}</span></div>${ps.map(htmlPedido).join("") || `<div class="vazio small">Nenhum</div>`}</div>`;
     };
     corpo = `
-      ${!res.loja_aberta ? `<div class="aviso"><b>Pedidos pausados:</b> os clientes veem o cardápio, mas não conseguem enviar pedidos.</div>` : ""}
       ${S.somMudo ? "" : `<div class="muted small">Deixe esta tela aberta: um alarme toca quando chegar pedido. (Clique uma vez na página para liberar o som.)</div>`}
       <div class="colunas-ped">
         ${col("🆕 Novos (aguardando)", ["novo"])}
@@ -1786,7 +2305,8 @@ VIEWS.pedidos = async (silencioso) => {
   } else {
     corpo = lista.length ? `<div class="grade-ped">${lista.map(htmlPedido).join("")}</div>` : `<div class="card vazio">Nenhum pedido finalizado hoje.</div>`;
   }
-  $("#conteudo").innerHTML = `<div class="pilha">${corpo}</div>`;
+  const aviso = !res.loja_aberta && !isAdmin() ? `<div class="aviso"><b>Pedidos pelo cardápio desligados:</b> os clientes pedem com a equipe.</div>` : "";
+  $("#conteudo").innerHTML = `<div class="pilha">${htmlChaveCardapio(res.loja_aberta)}${aviso}${seletor}${corpo}</div>`;
 };
 
 function mudarPedido(btn, id, status) {
@@ -1817,10 +2337,17 @@ function confirmarRecusa(btn, id) {
   });
 }
 
+// chave geral dos pedidos feitos pelo cliente (para dias de muito movimento)
+const htmlChaveCardapio = (ligado) => (!isAdmin() ? "" : `<div class="chave-cardapio ${ligado ? "ligado" : "desligado"}">
+  <div><b>📱 Pedidos pelo cardápio: ${ligado ? "LIGADOS" : "DESLIGADOS"}</b>
+    <div class="small">${ligado ? "Os clientes conseguem enviar pedidos pelo QR Code e pelo link." : "Os clientes veem o cardápio, mas não conseguem enviar pedidos."}</div></div>
+  <button class="btn ${ligado ? "btn-escuro" : "btn-pri"}" onclick="alternarLoja(${ligado ? 0 : 1})">${ligado ? "Desligar pedidos" : "Ligar pedidos"}</button>
+</div>`);
 async function alternarLoja(abrir) {
+  if (!abrir && !confirm("Desligar os pedidos pelo cardápio?\n\nOs clientes continuam vendo o cardápio, mas só a equipe lança pedidos até você ligar de novo.")) return;
   try {
     await api("PUT", "/api/loja", { loja_aberta: !!abrir });
-    toast(abrir ? "Pedidos online reabertos." : "Pedidos online pausados.");
+    toast(abrir ? "Pedidos pelo cardápio ligados ✓" : "Pedidos pelo cardápio desligados.");
     if (S.tela === "pedidos") VIEWS.pedidos(); else render();
   } catch (e) { toast(e.message, true); }
 }
@@ -1834,8 +2361,9 @@ function imprimirPedido(id) {
   el.innerHTML = `
     <h4>REI DA TILÁPIA</h4><div style="text-align:center">PEDIDO ONLINE #${p.id}</div>
     <div>--------------------------------</div>
+    ${SETORES[p.setor] ? `<h4>*** ${SETORES[p.setor].nome.toUpperCase()} ***</h4>` : ""}
     <div><b>${esc(p.tipo_rotulo.toUpperCase())}${p.mesa ? " " + esc(p.mesa) : ""}</b> · ${dataBR(p.criado_em)} ${horaBR(p.criado_em)}</div>
-    <div>Cliente: ${esc(p.cliente_nome)}</div>
+    <div>Cliente: ${esc(p.cliente_nome || p.cliente_mesa)}</div>
     ${p.telefone ? `<div>Tel: ${esc(p.telefone)}</div>` : ""}
     ${p.endereco ? `<div>End: ${esc(p.endereco)}</div>` : ""}
     ${p.referencia ? `<div>Ref: ${esc(p.referencia)}</div>` : ""}
@@ -1963,6 +2491,7 @@ VIEWS["cardapio-online"] = async () => {
       </div>
     </div>
   </div>`;
+  clearInterval(S.timer);
   if (["conectando", "baixando"].includes(d.tunel.estado)) {
     S.timer = setInterval(async () => {
       try {
@@ -2090,6 +2619,7 @@ VIEWS.auditoria = async () => {
   const corpo = await ({ conferencia: audConferencia, revisar: audRevisar, cameras: audCameras, config: audConfig }[S.aud.aba])(st);
   if (S.tela !== "auditoria") return;
   $("#conteudo").innerHTML = `<div class="pilha">${topo}${corpo}</div>`;
+  clearInterval(S.timer);
   if (S.aud.aba === "cameras") {
     S.timer = setInterval(async () => {
       if ($("#modal-raiz .modal") || S.tela !== "auditoria" || S.aud.aba !== "cameras") return;
