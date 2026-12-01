@@ -11,7 +11,7 @@ Requisitos: Windows 10/11 64 bits com Python 3.11 e NSIS 3 instalados
       --add-data "static;static" ^
       --add-binary "<pasta do python>\python3.dll;." ^
       --add-binary "<pasta do python>\vcruntime140_1.dll;." ^
-      --hidden-import ia_cameras --hidden-import servidor --hidden-import deps_ia --hidden-import impressora --hidden-import agente_impressao ^
+      --hidden-import ia_cameras --hidden-import servidor --hidden-import deps_ia --hidden-import impressora ^
       --collect-submodules webview --exclude-module tkinter ^
       --exclude-module numpy --exclude-module cv2 app_desktop.py
    O OpenCV/numpy NÃO vão no instalador: o programa baixa do PyPI quando o

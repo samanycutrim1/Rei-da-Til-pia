@@ -19,10 +19,6 @@ Os pedidos de **cozinha** e de **bar** saem separados, cada um com a sua comanda
 | Link do GitHub Pages | Celular, ligado ao caixa | No computador do caixa | Sim | Sim, com o acesso pela internet ligado |
 | Demonstração (`demo.html`) | Navegador | Só naquele navegador | **Não** | **Não** |
 
-## Site sempre no ar (mesmo com o caixa desligado)
-
-O sistema pode rodar num servidor na nuvem, enquanto o programa do Windows continua abrindo o sistema e imprimindo as comandas, e o app Android continua funcionando. O caixa desligado não derruba o site nem o cardápio: as comandas esperam e saem quando o caixa ligar. Veja `nuvem/COMO_COLOCAR_NA_NUVEM.txt`.
-
 ## Publicar no GitHub Pages (uma vez só)
 
 1. Crie um repositório em <https://github.com/new> (no plano gratuito, o Pages exige repositório **público**).

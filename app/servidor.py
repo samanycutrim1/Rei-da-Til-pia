@@ -39,12 +39,6 @@ except ImportError:
 
 VERSAO = "3.9"
 PORTA = int(os.environ.get("REI_PORTA", "8080"))
-# Modo nuvem (servidor sempre ligado, sem impressora): REI_NUVEM=1. As comandas vão para uma fila e o
-# programa do caixa (agente_impressao.py) busca e imprime. O túnel roda em outro serviço (docker-compose).
-NUVEM = os.environ.get("REI_NUVEM") == "1"
-FILA = "@fila"  # "nome de impressora" usado quando as comandas vão para a fila do caixa
-FILA_VALIDADE_H = 12  # comanda mais velha que isso não é mais impressa (evita imprimir pedido antigo ao ligar o caixa)
-FILA_TENTATIVAS = 3
 if getattr(sys, "frozen", False):  # executável gerado pelo PyInstaller
     BASE = os.path.dirname(sys.executable)
     if os.path.isdir(os.path.join(BASE, "app")):  # usa a mesma pasta de dados da versão Python
@@ -120,8 +114,6 @@ CONFIG_PADRAO = {
     "imp_auto": "1",
     "imp_colunas": "48",
     "imp_vias": "1",
-    "imp_agente_token": "",
-    "imp_agente_visto": "",
 }
 CONFIG_PUBLICA = ["nome", "loja_aberta", "aceita_mesa", "aceita_retirada", "aceita_delivery", "taxa_entrega",
                   "pedido_minimo", "tempo_preparo", "whatsapp", "endereco", "horario", "aviso", "qtd_mesas"]
@@ -469,20 +461,6 @@ def iniciar_banco():
         motivo_estorno TEXT
     )""")
     con.execute("CREATE INDEX IF NOT EXISTS ix_pagamentos_conta ON pagamentos_conta(conta_id)")
-    con.execute("""CREATE TABLE IF NOT EXISTS fila_impressao (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        criado_em TEXT NOT NULL,
-        folha TEXT NOT NULL,
-        modo TEXT NOT NULL,
-        colunas INTEGER NOT NULL,
-        vias INTEGER NOT NULL,
-        nome TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'pendente',
-        tentativas INTEGER NOT NULL DEFAULT 0,
-        retirado_em TEXT,
-        erro TEXT NOT NULL DEFAULT ''
-    )""")
-    con.execute("CREATE INDEX IF NOT EXISTS ix_fila_status ON fila_impressao(status)")
     con.execute("""CREATE TABLE IF NOT EXISTS fichas_custo (
         produto_id INTEGER PRIMARY KEY REFERENCES produtos(id),
         dados TEXT NOT NULL,
@@ -1611,11 +1589,7 @@ def vendas_com_itens(con, where, args, admin):
 # ---- impressora de comandas (no computador do caixa)
 def impressora_em_uso(c):
     """Nome da impressora escolhida; vazio = automática (Bematech, se instalada); '-' = desligada."""
-    if c.get("imp_nome") == "-":
-        return ""
-    if NUVEM:
-        return FILA  # a impressora está no caixa: o programa de lá busca as comandas
-    if not IMP.DISPONIVEL:
+    if not IMP.DISPONIVEL or c.get("imp_nome") == "-":
         return ""
     try:
         return c.get("imp_nome") or IMP.detectar(IMP.listar())
@@ -1700,8 +1674,6 @@ def folha_pedido(con, pedido_id, colunas, valores=True):
 def enviar_impressora(c, folha, nome=None):
     """Imprime sem travar o sistema. Retorna {ok, erro}."""
     nome = nome or impressora_em_uso(c)
-    if nome == FILA:
-        return colocar_na_fila(c, folha)
     res = {}
 
     def rodar():
@@ -1719,78 +1691,6 @@ def enviar_impressora(c, folha, nome=None):
     t.start()
     t.join(6)
     return dict(res) or {"ok": False, "erro": "A impressora está demorando a responder. Confira se está ligada e com papel."}
-
-
-def colocar_na_fila(c, folha):
-    """Modo nuvem: guarda a comanda para o programa do caixa imprimir. Retorna {ok, erro}."""
-    try:
-        with LOCK:
-            con = conectar()
-            try:
-                limite = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
-                con.execute("DELETE FROM fila_impressao WHERE criado_em < ?", (limite,))
-                con.execute(
-                    "INSERT INTO fila_impressao (criado_em, folha, modo, colunas, vias) VALUES (?,?,?,?,?)",
-                    (agora(), json.dumps([[t, e] for t, e in folha], ensure_ascii=False), c.get("imp_modo", "direto"),
-                     int(c.get("imp_colunas") or 48), int(c.get("imp_vias") or 1)))
-                con.commit()
-            finally:
-                con.close()
-        return {"ok": True, "erro": ""}
-    except Exception as e:
-        print("Fila de impressão:", repr(e))
-        return {"ok": False, "erro": "Não foi possível guardar a comanda para impressão."}
-
-
-def _agente_autorizado(ctx):
-    guardado = cfg(ctx.con, "imp_agente_token")
-    exigir(guardado and ctx.token and secrets.compare_digest(str(ctx.token), guardado),
-           "Chave do programa de impressão inválida.", 401)
-
-
-@rota("GET", "/api/publico/agente/fila")
-def api_agente_fila(ctx):
-    """O programa do caixa pergunta aqui o que imprimir (a cada poucos segundos)."""
-    _agente_autorizado(ctx)
-    ctx.con.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES ('imp_agente_visto', ?)", (agora(),))
-    limite = (datetime.now() - timedelta(hours=FILA_VALIDADE_H)).strftime("%Y-%m-%d %H:%M:%S")
-    ctx.con.execute("UPDATE fila_impressao SET status='expirado' WHERE status IN ('pendente','imprimindo') AND criado_em < ?",
-                    (limite,))
-    # 'imprimindo' há mais de 60 s = o caixa caiu no meio: tenta de novo
-    velho = (datetime.now() - timedelta(seconds=60)).strftime("%Y-%m-%d %H:%M:%S")
-    ctx.con.execute("UPDATE fila_impressao SET status='pendente' WHERE status='imprimindo' AND retirado_em < ?", (velho,))
-    itens = linhas(ctx.con.execute(
-        "SELECT id, folha, modo, colunas, vias, nome FROM fila_impressao WHERE status='pendente' ORDER BY id LIMIT 10"))
-    for it in itens:
-        ctx.con.execute("UPDATE fila_impressao SET status='imprimindo', retirado_em=? WHERE id=?", (agora(), it["id"]))
-        it["linhas"] = json.loads(it.pop("folha"))
-    ctx.con.commit()
-    return {"itens": itens}
-
-
-@rota("POST", "/api/publico/agente/fila/{id}")
-def api_agente_resultado(ctx, id):
-    _agente_autorizado(ctx)
-    r = ctx.con.execute("SELECT * FROM fila_impressao WHERE id=?", (id,)).fetchone()
-    exigir(r, "Comanda não encontrada.", 404)
-    if ctx.body.get("ok"):
-        ctx.con.execute("UPDATE fila_impressao SET status='impresso', erro='' WHERE id=?", (id,))
-    else:
-        tent = r["tentativas"] + 1
-        ctx.con.execute("UPDATE fila_impressao SET status=?, tentativas=?, erro=? WHERE id=?",
-                        ("erro" if tent >= FILA_TENTATIVAS else "pendente", tent,
-                         texto(ctx.body.get("erro"), "", obrigatorio=False, maximo=300), id))
-    ctx.con.commit()
-    return {"ok": True}
-
-
-@rota("POST", "/api/impressora/chave", "admin")
-def api_impressora_chave(ctx):
-    """Gera (ou troca) a chave que liga o programa do caixa a este servidor."""
-    chave = secrets.token_urlsafe(24)
-    ctx.con.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES ('imp_agente_token', ?)", (chave,))
-    ctx.con.commit()
-    return {"ok": True, "chave": chave}
 
 
 def imprimir_depois(c, folhas):
@@ -1828,14 +1728,7 @@ def api_impressora(ctx):
     nomes = IMP.listar() if IMP.DISPONIVEL else []
     return {"disponivel": IMP.DISPONIVEL, "impressoras": nomes, "detectada": IMP.detectar(nomes),
             "em_uso": impressora_em_uso(c), "nome": c["imp_nome"], "modo": c["imp_modo"],
-            "auto": c["imp_auto"] == "1", "colunas": int(c["imp_colunas"]), "vias": int(c["imp_vias"]),
-            "nuvem": NUVEM, "chave": c["imp_agente_token"] if NUVEM else "", "agente_visto": c["imp_agente_visto"],
-            "agora": agora(),
-            "pendentes": ctx.con.execute(
-                "SELECT COUNT(*) FROM fila_impressao WHERE status IN ('pendente','imprimindo')").fetchone()[0],
-            "falhas": ctx.con.execute(
-                "SELECT COUNT(*) FROM fila_impressao WHERE status='erro' AND criado_em >= ?",
-                ((datetime.now() - timedelta(hours=FILA_VALIDADE_H)).strftime("%Y-%m-%d %H:%M:%S"),)).fetchone()[0]}
+            "auto": c["imp_auto"] == "1", "colunas": int(c["imp_colunas"]), "vias": int(c["imp_vias"])}
 
 
 @rota("PUT", "/api/impressora", "admin")
@@ -1864,10 +1757,9 @@ def api_impressora_teste(ctx):
     c = cfg(ctx.con)
     nome = impressora_em_uso(c)
     exigir(nome, "Nenhuma impressora escolhida ou encontrada. Instale o driver da Bematech e escolha a impressora.")
-    r = enviar_impressora(c, IMP.montar_teste(c["nome"], "impressora do caixa" if nome == FILA else nome,
-                                              int(c["imp_colunas"])), nome)
+    r = enviar_impressora(c, IMP.montar_teste(c["nome"], nome, int(c["imp_colunas"])), nome)
     exigir(r["ok"], r["erro"])
-    return {"ok": True, "impressora": "a fila do caixa" if nome == FILA else nome}
+    return {"ok": True, "impressora": nome}
 
 
 @rota("POST", "/api/imprimir", "logado", trava=False)
@@ -2707,7 +2599,6 @@ def api_pedido_item(ctx, id, item):
 def api_loja(ctx):
     c = cfg(ctx.con)
     c["tunel_token"] = "••••••" if c["tunel_token"] else ""
-    c["imp_agente_token"] = "••••••" if c["imp_agente_token"] else ""
     return {"config": c, "tunel": TUNEL.status(), "ip_local": ip_local(), "porta": PORTA,
             "cloudflared_instalado": bool(TUNEL.executavel())}
 
@@ -3795,8 +3686,6 @@ class Handler(BaseHTTPRequestHandler):
                 restante -= len(bloco)
 
     def _equipe_remota_liberada(self):
-        if NUVEM:
-            return True  # na nuvem a equipe sempre entra pelo site
         try:
             con = conectar()
             try:
@@ -4172,9 +4061,9 @@ def iniciar_servidor():
     con = conectar()
     c = cfg(con)
     con.close()
-    if c["ia_ativo"] == "1" and IA.componentes_instalados() and not NUVEM:
+    if c["ia_ativo"] == "1" and IA.componentes_instalados():
         threading.Thread(target=MONITOR.sincronizar, daemon=True).start()
-    if c["tunel_modo"] in ("temporario", "fixo") and not NUVEM:  # na nuvem o túnel é um serviço à parte
+    if c["tunel_modo"] in ("temporario", "fixo"):
         TUNEL.configurar(c["tunel_modo"], c["tunel_token"], c["url_publica"])
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
     PARAR_BACKUP.clear()
@@ -4214,8 +4103,7 @@ def main():
         srv, info = iniciar_servidor()
     except OSError:
         print(f"\n  ERRO: a porta {PORTA} já está em uso. O sistema já pode estar aberto em outra janela.")
-        if not NUVEM:
-            input("  Pressione ENTER para sair...")
+        input("  Pressione ENTER para sair...")
         sys.exit(1)
     print("=" * 66)
     print(f"   REI DA TILÁPIA - Sistema de Gestão v{VERSAO}  (NÃO FECHE ESTA JANELA)")
@@ -4230,7 +4118,7 @@ def main():
     print("=" * 66)
     if info["ia_ligada"] and not info["ia_componentes"]:
         print("   Auditoria por câmeras: instale os componentes (pip install opencv-python-headless numpy).")
-    if "--sem-navegador" not in sys.argv and not NUVEM:
+    if "--sem-navegador" not in sys.argv:
         threading.Timer(1.2, lambda: webbrowser.open(info["local"])).start()
     try:
         while True:

@@ -2002,8 +2002,8 @@ function htmlImpressora(d) {
   const nomes = d.nome && d.nome !== "-" && !d.impressoras.includes(d.nome) ? [d.nome, ...d.impressoras] : d.impressoras;
   return `<div class="card"><div class="card-cab"><h3>🖨️ Impressora de comandas</h3><div class="dir"><span class="tag ${d.em_uso ? "ok" : "alerta"}">${d.em_uso ? esc(d.em_uso) : "Nenhuma impressora em uso"}</span></div></div>
     <div class="card-corpo pilha" style="gap:12px">
-      ${d.nuvem ? htmlAgenteImpressao(d) : !d.disponivel ? `<div class="aviso">A impressão direta funciona somente com o programa no Windows.</div>` : ""}
-      <label class="campo" ${d.nuvem ? 'style="display:none"' : ""}>Impressora (no computador do caixa)<select class="inp" id="i-nome">
+      ${!d.disponivel ? `<div class="aviso">A impressão direta funciona somente com o programa no Windows.</div>` : ""}
+      <label class="campo">Impressora (no computador do caixa)<select class="inp" id="i-nome">
         ${opc("", d.detectada ? `Automática (${d.detectada})` : "Automática (procura a Bematech)", d.nome)}
         ${nomes.map((n) => opc(n, n, d.nome)).join("")}
         ${opc("-", "Não usar (abrir a janela de impressão)", d.nome)}</select></label>
@@ -2021,33 +2021,6 @@ function htmlImpressora(d) {
       </div>
       <div class="muted small">Instale o driver da Bematech MP-4200 TH no computador do caixa e ligue a impressora antes. Se a impressora não aparecer na lista, ela ainda não está instalada no Windows. Se o teste sair em branco ou com símbolos estranhos, troque o modo.</div>
     </div></div>`;
-}
-// servidor na nuvem: quem imprime é o programa do caixa, que busca as comandas aqui
-function htmlAgenteImpressao(d) {
-  const t = (x) => (x ? new Date(x.replace(" ", "T")).getTime() : 0);
-  const seg = d.agente_visto ? Math.round((t(d.agora) - t(d.agente_visto)) / 1000) : null;
-  const online = seg !== null && seg < 30;
-  const estado = online ? `<span class="tag ok">Caixa conectado</span>`
-    : `<span class="tag alerta">${seg === null ? "Caixa nunca conectou" : "Caixa desconectado"}</span>`;
-  const fila = d.pendentes ? `<span class="tag alerta">${d.pendentes} comanda(s) esperando o caixa</span>` : "";
-  const falhas = d.falhas ? `<span class="tag ruim">${d.falhas} comanda(s) não saíram (confira a impressora)</span>` : "";
-  return `<div class="aviso">As comandas são enviadas para o <b>computador do caixa</b>, que precisa estar ligado com o programa aberto.
-      Se ele estiver desligado, o sistema e o cardápio continuam funcionando e as comandas ficam esperando (por até 12 horas).</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${estado} ${fila} ${falhas}</div>
-    <div class="campo">Chave do programa do caixa
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <code id="i-chave" style="word-break:break-all">${d.chave ? esc(d.chave) : "ainda não gerada"}</code>
-        <button class="btn btn-escuro" onclick="gerarChaveImpressao(this)">${d.chave ? "Gerar nova chave" : "Gerar chave"}</button>
-      </div>
-      <div class="muted small">Cole esta chave no computador do caixa (veja o passo a passo em <b>nuvem/COMO_COLOCAR_NA_NUVEM.txt</b>). Ao gerar uma nova, a antiga para de valer.</div>
-    </div>`;
-}
-function gerarChaveImpressao(btn) {
-  executar(btn, async () => {
-    await api("POST", "/api/impressora/chave");
-    toast("Chave gerada ✓");
-    await VIEWS.sistema();
-  });
 }
 function salvarImpressora(btn, testar) {
   executar(btn, async () => {
