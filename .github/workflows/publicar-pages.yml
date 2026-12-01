@@ -4,7 +4,7 @@ name: Publicar no GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ["app/**", "web/**", "android/**", ".github/workflows/publicar-pages.yml"]
+    paths: ["app/**", "web/**", "android/**", "download/**", ".github/workflows/publicar-pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read

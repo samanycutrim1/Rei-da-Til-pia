@@ -1,7 +1,7 @@
 {
-  "versao": "3.9",
-  "arquivo": "ReiDaTilapia_Instalador_v3.9.exe",
-  "tamanho": 16384873,
-  "sha256": "3056085498300404f358b288ff2accad868c1c039c1130eaef9115c7ae4dd770",
-  "notas": "Aviso com som e na tela para quem atendeu quando o pedido fica pronto. Agora dá para marcar pronto e servido item por item, deixando o restante pendente."
+  "versao": "3.10",
+  "arquivo": "ReiDaTilapia_Instalador_v3.10.exe",
+  "tamanho": 16382817,
+  "sha256": "76b5c37e57f6fabecf9c1c606d1022babbf0d13b1c93d579bf22ac43ed98f7c6",
+  "notas": "Pagina de download do programa para Windows no link do site, na tela de entrada e em Sistema e backup."
 }

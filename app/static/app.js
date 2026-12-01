@@ -264,6 +264,17 @@ async function executar(btn, fn) {
 }
 
 // ----------------------------------------------------------------- login --
+// quem abre o link no computador (Windows) ou no celular (Android) recebe o link de download certo;
+// dentro do programa instalado ou do aplicativo Android não aparece
+function linkBaixarPrograma() {
+  const site = S.config && S.config.site;
+  if (!site || window.AndroidApp || S.config.desktop || window.REI_WEB) return "";
+  const ua = navigator.userAgent;
+  const link = /Android/i.test(ua) ? `<a href="${esc(site)}app/ReiDaTilapia.apk">📲 Baixar o aplicativo para Android</a>`
+    : /Windows/i.test(ua) ? `<a href="${esc(site)}baixar.html" target="_blank" rel="noopener">💻 Baixar o programa para Windows</a>` : "";
+  return link ? `<div class="baixar-programa small">${link}</div>` : "";
+}
+
 function renderLogin(app) {
   app.innerHTML = `
   <div class="login">
@@ -278,6 +289,7 @@ function renderLogin(app) {
         <button class="btn btn-pri btn-bloco" type="submit">Entrar</button>
         ${window.AndroidApp ? `<button class="btn btn-bloco" type="button" onclick="AndroidApp.alterarServidor()">Alterar endereço do computador</button>` : ""}
       </form>
+      ${linkBaixarPrograma()}
     </div>
   </div>`;
   const f = $("#f-login");
@@ -2076,6 +2088,7 @@ function htmlLinkSite(d) {
         <div class="pilha" style="gap:8px;flex:1;min-width:220px"><div class="link-grande" style="font-size:14px;word-break:break-all">${esc(link)}</div>
           <div class="muted small">Computador do caixa: <b>${esc(servidor)}</b></div>
           <div class="muted small">📲 App para Android: <a href="${esc(c.site_url)}app/ReiDaTilapia.apk" target="_blank" rel="noopener">baixar o APK</a>. No app, informe o endereço acima.</div>
+          <div class="muted small">💻 Programa para Windows: <a href="${esc(c.site_url)}baixar.html" target="_blank" rel="noopener">página de download</a> (instala um sistema novo; os dados ficam neste computador).</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="copiarTexto('${esc(link)}')">Copiar link</button>
           ${peloMundo ? "" : `<button class="btn btn-sm btn-pri" onclick="ligarInternetEquipe(this)" ${ligando ? "disabled" : ""}>Ligar acesso pela internet</button>`}</div></div></div>
       <label class="campo">Endereço do site (domínio no GitHub)<span style="display:flex;gap:8px;flex-wrap:wrap"><input class="inp" id="site-url" value="${esc(c.site_url)}" placeholder="https://reidatilapia.com.br" style="flex:1;min-width:220px" autocapitalize="none"><button type="button" class="btn btn-sm" onclick="salvarSite(this)">Usar este endereço</button></span></label>

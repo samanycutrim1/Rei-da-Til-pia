@@ -37,7 +37,7 @@ try:
 except ImportError:
     pass
 
-VERSAO = "3.9"
+VERSAO = "3.10"
 PORTA = int(os.environ.get("REI_PORTA", "8080"))
 if getattr(sys, "frozen", False):  # executável gerado pelo PyInstaller
     BASE = os.path.dirname(sys.executable)
@@ -782,7 +782,7 @@ def casar(partes_rota, partes_url):
 @rota("GET", "/api/config")
 def api_config(ctx):
     return {"nome": cfg(ctx.con, "nome"), "categorias": CATEGORIAS, "pagamentos": PAGAMENTOS, "versao": VERSAO,
-            "rede": f"{ip_local()}:{PORTA}", "desktop": APP["desktop"],
+            "rede": f"{ip_local()}:{PORTA}", "desktop": APP["desktop"], "site": cfg(ctx.con, "site_url"),
             "impressora": bool(impressora_em_uso(cfg(ctx.con)))}
 
 

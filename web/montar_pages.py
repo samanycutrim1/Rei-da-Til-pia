@@ -7,6 +7,7 @@
 Uso:  python web/montar_pages.py
 """
 import io
+import json
 import os
 import re
 import shutil
@@ -77,6 +78,23 @@ def main():
             ("cardapio.html", "cardapio", "Rei da Tilápia · Cardápio", "cardapio.webmanifest")):
         t = modelo.replace("__PAGINA__", pagina).replace("__TITULO__", titulo).replace("__MANIFESTO__", manifesto)
         gravar(os.path.join(SITE, arquivo), t)
+
+    # programa para Windows: o instalador mais recente de download/ vira um link de endereço fixo
+    shutil.copy(os.path.join(WEB, "baixar.html"), SITE)
+    manifesto = os.path.join(RAIZ, "download", "atualizacao.json")
+    if os.path.exists(manifesto):
+        info = json.loads(ler(manifesto))
+        instalador = os.path.join(RAIZ, "download", info["arquivo"])
+        if not os.path.exists(instalador):
+            raise SystemExit(f"ERRO: {info['arquivo']} (citado em download/atualizacao.json) não está em download/")
+        if os.path.getsize(instalador) != info["tamanho"]:
+            raise SystemExit("ERRO: o instalador de download/ não confere com atualizacao.json (tamanho diferente)")
+        os.makedirs(os.path.join(SITE, "app"), exist_ok=True)
+        shutil.copy(instalador, os.path.join(SITE, "app", "ReiDaTilapia_Instalador.exe"))
+        gravar(os.path.join(SITE, "app", "versao.json"),
+               json.dumps({"versao": info["versao"], "tamanho": info["tamanho"], "sha256": info["sha256"]}))
+    else:
+        print("AVISO: sem download/atualizacao.json; a página de download ficará indisponível")
 
     gravar(os.path.join(SITE, ".nojekyll"), "")
     print("Site montado em", SITE)
