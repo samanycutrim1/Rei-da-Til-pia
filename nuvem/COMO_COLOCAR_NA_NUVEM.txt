@@ -1,0 +1,85 @@
+COMO DEIXAR O SITE SEMPRE NO AR (MESMO COM O COMPUTADOR DO CAIXA DESLIGADO)
+==========================================================================
+
+COMO FICA
+  - O SISTEMA e o CARDÁPIO ficam num servidor na nuvem, ligado 24 horas:
+        https://reidatilapia.com.br            equipe
+        https://reidatilapia.com.br/cardapio   clientes
+  - O PROGRAMA DO WINDOWS continua existindo e funcionando: ele abre o mesmo
+    sistema numa janela e IMPRIME as comandas na Bematech.
+  - O APP ANDROID continua funcionando: use o endereço reidatilapia.com.br.
+  - Computador do caixa DESLIGADO: o site, os pedidos do cardápio e o app
+    seguem funcionando. As comandas ficam esperando e saem sozinhas quando o
+    programa do caixa for aberto (valem por 12 horas; depois disso não saem,
+    para não imprimir pedido velho).
+  - Não muda nada no domínio, na Cloudflare, nos QR Codes nem nos celulares.
+
+O QUE PERDE: a auditoria por câmeras roda só no computador do caixa (o servidor
+na nuvem não enxerga as câmeras do restaurante). Se usa, deixe no caixa.
+
+O QUE PRECISA
+  - Um servidor Linux pequeno (1 GB de memória basta). Opções: Hetzner ou
+    Contabo (cerca de 4 a 6 euros por mês), Oracle Cloud "Always Free" (grátis,
+    mas nem sempre há vaga). Ligue o backup/snapshot automático do provedor.
+  - O TOKEN do túnel (o mesmo que já usa, começa com "eyJ").
+
+PASSO 1 - preparar o servidor (uma vez)
+   1. Crie o servidor com Ubuntu 24.04 e entre nele por SSH.
+   2. Instale o Docker:   curl -fsSL https://get.docker.com | sh
+   3. Baixe o projeto:    git clone https://github.com/samanycutrim1/Rei-da-Til-pia.git /opt/rei
+                          cd /opt/rei/nuvem
+   4. Crie o arquivo .env:   cp .env.example .env   e edite (nano .env),
+      colando o token do túnel em TUNEL_TOKEN=
+      (o .env nunca vai para o GitHub).
+
+PASSO 2 - levar os dados do caixa para o servidor
+   Hoje os dados (vendas, usuários, cardápio, fotos) estão no computador do caixa.
+   1. No sistema do caixa: feche o programa (ícone ao lado do relógio > Sair).
+   2. Abra a pasta  %LOCALAPPDATA%\ReiDaTilapia\dados
+      (digite isso na barra de endereço do Explorador).
+   3. Copie TUDO que está nela (rei_da_tilapia.db, pasta midias, backups)
+      para o servidor, na pasta /opt/rei/nuvem/dados
+      (programa WinSCP, ou:  scp -r dados/* root@IP-DO-SERVIDOR:/opt/rei/nuvem/dados/ ).
+   4. Guarde também uma cópia dessa pasta no seu computador.
+
+PASSO 3 - ligar
+   No servidor, dentro de /opt/rei/nuvem:
+        docker compose up -d --build
+   Aguarde 1 a 2 minutos e abra https://reidatilapia.com.br no celular.
+   (Se mostrar o erro 1033 ainda, confira:  docker compose logs tunel )
+   IMPORTANTE: o túnel só pode rodar em UM lugar. Se o programa do caixa ainda
+   estiver no modo antigo com "Endereço fixo" ligado, os acessos se dividem
+   entre o caixa e a nuvem e os dados se misturam. Por isso o Passo 4 deixa o
+   caixa em modo nuvem (sem servidor próprio, sem túnel).
+
+PASSO 4 - ligar a impressão do caixa à nuvem
+   1. Atualize o programa do caixa: gere o instalador novo em
+      GitHub > Actions > "Gerar instalador do Windows" > Run workflow,
+      baixe e instale por cima (os dados antigos não são apagados).
+   2. Entre no sistema (reidatilapia.com.br) como administrador:
+      Sistema e backup > Impressora de comandas > "Gerar chave". Copie a chave.
+   3. No computador do caixa, execute  Ligar_caixa_na_nuvem.bat  (está nesta
+      pasta "nuvem"), confirme o endereço e cole a chave.
+   4. Abra o programa Rei da Tilápia no caixa. Ele abre o site numa janela e
+      aparece "Caixa conectado" na tela da impressora. Faça o teste:
+      "Salvar e imprimir teste".
+   5. O programa continua iniciando junto com o Windows (ícone ao lado do
+      relógio). Deixe o caixa ligado e o programa aberto no expediente.
+
+DEPOIS
+   - App Android: na tela de entrada, "Alterar endereço do computador" e informe
+     reidatilapia.com.br (se já usava o domínio, não muda nada).
+   - Atualizar o sistema na nuvem:  cd /opt/rei && git pull && cd nuvem &&
+                                    docker compose up -d --build
+   - Backups: o sistema já guarda cópias em nuvem/dados/backups. Além disso, ligue
+     o backup automático do provedor e, de vez em quando, baixe o backup pela
+     tela "Sistema e backup".
+   - Ver se está tudo bem:  docker compose ps    e    docker compose logs -f sistema
+
+VOLTAR AO MODO ANTIGO (sistema dentro do caixa)
+   Apague  %LOCALAPPDATA%\ReiDaTilapia\nuvem.json  no caixa, copie de volta a
+   pasta de dados e desligue a nuvem (docker compose down). Nunca deixe os dois
+   ligados ao mesmo tempo.
+
+O TOKEN do túnel e a CHAVE de impressão são senhas: não envie por mensagem nem
+guarde no GitHub.

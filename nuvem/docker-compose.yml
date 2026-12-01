@@ -1,0 +1,22 @@
+# Sobe o sistema e o túnel da Cloudflare. Uso (no servidor):  docker compose up -d --build
+# Os dados ficam na pasta ./dados ao lado deste arquivo (banco, fotos e backups).
+services:
+  sistema:
+    build:
+      context: ..
+      dockerfile: nuvem/Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ./dados:/dados
+    ports:
+      - "127.0.0.1:8080:8080"   # só o próprio servidor enxerga; o mundo entra pelo túnel
+
+  tunel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    network_mode: host           # assim o túnel continua apontando para http://localhost:8080, como já está
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNEL_TOKEN:?Preencha TUNEL_TOKEN no arquivo .env}
+    depends_on:
+      - sistema

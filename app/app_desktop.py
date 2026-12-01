@@ -9,6 +9,10 @@ atendendo os celulares, os pedidos online e as câmeras. "Sair" no ícone encerr
 Opções de linha de comando:
   --oculto     inicia só no ícone da bandeja (usado ao ligar o Windows)
   --servidor   sem janela e sem ícone (uso técnico / testes)
+
+Modo nuvem: se existir %LOCALAPPDATA%\\ReiDaTilapia\\nuvem.json ({"url": "https://...", "chave": "..."}), o sistema
+roda num servidor na nuvem, sempre ligado. Este computador só abre o site numa janela e imprime as comandas
+(agente_impressao.py). Nada de servidor nem túnel aqui. Veja nuvem/COMO_COLOCAR_NA_NUVEM.txt.
 """
 import json
 import os
@@ -59,8 +63,11 @@ def preparar_log():
 preparar_log()
 
 import servidor as SV  # noqa: E402  (precisa do REI_DADOS definido antes)
+import agente_impressao as AG  # noqa: E402
 
-URL = f"http://127.0.0.1:{SV.PORTA}"
+NUVEM = AG.ler_config(PASTA)  # None = programa com servidor próprio, como sempre
+URL = NUVEM["url"] if NUVEM else f"http://127.0.0.1:{SV.PORTA}"
+PORTA_UNICA = 47831  # no modo nuvem: impede abrir o programa (e a impressão) duas vezes
 
 
 # ------------------------------------------------------------- utilidades --
@@ -98,6 +105,13 @@ def escolher_pasta(titulo):
 
 
 def ja_esta_aberto():
+    if NUVEM:
+        import socket
+        try:
+            with socket.create_connection(("127.0.0.1", PORTA_UNICA), timeout=1):
+                return True
+        except OSError:
+            return False
     try:
         with urllib.request.urlopen(URL + "/api/config", timeout=2) as r:
             return "versao" in json.loads(r.read().decode("utf-8"))
@@ -106,6 +120,14 @@ def ja_esta_aberto():
 
 
 def pedir_para_mostrar():
+    if NUVEM:
+        import socket
+        try:
+            with socket.create_connection(("127.0.0.1", PORTA_UNICA), timeout=1) as c:
+                c.sendall(b"mostrar")
+        except OSError:
+            pass
+        return
     try:
         req = urllib.request.Request(URL + "/api/app/mostrar", data=b"{}", method="POST",
                                      headers={"Content-Type": "application/json"})
@@ -274,7 +296,8 @@ class Aplicativo:
         menu = pystray.Menu(
             M("Abrir o sistema", lambda *_: self.mostrar(), default=True),
             M("Abrir o cardápio dos clientes", lambda *_: webbrowser.open(URL + "/cardapio")),
-            M(lambda _: f"Celulares (Wi-Fi): {self.info.get('ip')}:{self.info.get('porta')}", self.mostrar_enderecos),
+            M("Endereço do sistema (nuvem)" if NUVEM else
+              (lambda _: f"Celulares (Wi-Fi): {self.info.get('ip')}:{self.info.get('porta')}"), self.mostrar_enderecos),
             pystray.Menu.SEPARATOR,
             M("Iniciar junto com o Windows", self.alternar_inicio, checked=lambda _: inicia_com_windows()),
             M("Abrir pasta de dados e backups", lambda *_: self.abrir_pasta(SV.DADOS)),
@@ -283,10 +306,15 @@ class Aplicativo:
             pystray.Menu.SEPARATOR,
             M("Sair (encerrar o sistema)", self.sair),
         )
-        self.icone = pystray.Icon(APP_ID, imagem, f"{APP_NOME} - sistema ligado", menu)
+        self.icone = pystray.Icon(APP_ID, imagem, f"{APP_NOME} - impressão do caixa ligada" if NUVEM
+                                  else f"{APP_NOME} - sistema ligado", menu)
         return self.icone
 
     def mostrar_enderecos(self, *_):
+        if NUVEM:
+            mensagem(f"O sistema está na nuvem:\n\n• Equipe e cardápio: {URL}\n• Cardápio: {URL}/cardapio\n\n"
+                     "Este computador só imprime as comandas. Deixe o programa aberto durante o expediente.")
+            return
         i = self.info
         mensagem("Endereços do sistema:\n\n"
                  f"• App Android (equipe): {i['ip']}:{i['porta']}\n"
@@ -325,8 +353,11 @@ class Aplicativo:
                 pass
 
     def sair(self, *_):
-        if not mensagem("Encerrar o sistema?\n\nOs celulares da equipe, os pedidos online e as câmeras "
-                        "param de funcionar até você abrir o programa de novo.", pergunta=True, tipo="aviso"):
+        aviso = ("Encerrar o programa do caixa?\n\nO sistema na nuvem continua funcionando, mas as comandas "
+                 "deixam de imprimir até você abrir o programa de novo." if NUVEM else
+                 "Encerrar o sistema?\n\nOs celulares da equipe, os pedidos online e as câmeras "
+                 "param de funcionar até você abrir o programa de novo.")
+        if not mensagem(aviso, pergunta=True, tipo="aviso"):
             return
         self.encerrar()
 
@@ -343,7 +374,8 @@ class Aplicativo:
                 self.janela.destroy()
         except Exception:
             pass
-        SV.encerrar_servidor(self.srv)
+        if self.srv is not None:
+            SV.encerrar_servidor(self.srv)
         # garante o fim do processo mesmo se alguma biblioteca segurar
         threading.Timer(3, lambda: os._exit(0)).start()
 
@@ -369,32 +401,63 @@ class Aplicativo:
                 self.recarregar()
 
     # --- execução
-    def executar(self, sem_interface=False):
+    def iniciar_modo_nuvem(self):
+        """Sem servidor aqui: só a impressão das comandas (e a janela do site)."""
+        import socket
+        trava = socket.socket()
         try:
-            self.srv, self.info = SV.iniciar_servidor()
-        except OSError as e:
-            print("porta ocupada:", e)
-            mensagem(f"A porta {SV.PORTA} está sendo usada por outro programa.\n\n"
-                     "Feche a versão anterior do sistema (janela preta) e abra de novo.", tipo="erro")
-            return 1
-        SV.APP["desktop"] = True
-        manter_computador_acordado()
-        SV.APP["mostrar"] = self.mostrar
-        if not sem_interface:
-            SV.APP["encerrar"] = self.encerrar  # usado pela atualização
-        print("servidor ligado:", self.info)
+            trava.bind(("127.0.0.1", PORTA_UNICA))
+        except OSError:
+            return False
+        trava.listen(2)
+        self.trava = trava
+
+        def ouvir():
+            while True:
+                try:
+                    conn, _ = trava.accept()
+                    conn.close()
+                    self.mostrar()
+                except OSError:
+                    return
+        threading.Thread(target=ouvir, daemon=True).start()
+        self.agente = AG.Agente(NUVEM["url"], NUVEM["chave"], NUVEM.get("impressora", ""))
+        self.agente.iniciar_em_segundo_plano()
+        return True
+
+    def executar(self, sem_interface=False):
+        if NUVEM:
+            if not self.iniciar_modo_nuvem():
+                return 0
+            manter_computador_acordado()
+            print("modo nuvem:", URL)
+        else:
+            try:
+                self.srv, self.info = SV.iniciar_servidor()
+            except OSError as e:
+                print("porta ocupada:", e)
+                mensagem(f"A porta {SV.PORTA} está sendo usada por outro programa.\n\n"
+                         "Feche a versão anterior do sistema (janela preta) e abra de novo.", tipo="erro")
+                return 1
+            SV.APP["desktop"] = True
+            manter_computador_acordado()
+            SV.APP["mostrar"] = self.mostrar
+            if not sem_interface:
+                SV.APP["encerrar"] = self.encerrar  # usado pela atualização
+            print("servidor ligado:", self.info)
         if sem_interface:
             try:
                 while not self.parar.wait(3600):
                     pass
             except KeyboardInterrupt:
                 pass
-            SV.encerrar_servidor(self.srv)
+            if self.srv is not None:
+                SV.encerrar_servidor(self.srv)
             return 0
 
         icone = self.criar_icone()
         icone.run_detached()
-        if NO_WINDOWS:
+        if NO_WINDOWS and not NUVEM:
             threading.Thread(target=self.primeira_execucao, daemon=True).start()
 
         try:

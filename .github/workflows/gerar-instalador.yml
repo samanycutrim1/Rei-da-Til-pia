@@ -28,7 +28,7 @@ jobs:
             --add-data "static;static" `
             --add-binary "$py\python3.dll;." `
             --add-binary "$py\vcruntime140_1.dll;." `
-            --hidden-import ia_cameras --hidden-import servidor --hidden-import deps_ia --hidden-import impressora `
+            --hidden-import ia_cameras --hidden-import servidor --hidden-import deps_ia --hidden-import impressora --hidden-import agente_impressao `
             --collect-submodules webview --exclude-module tkinter `
             --exclude-module numpy --exclude-module cv2 app_desktop.py
       - name: Montar pasta do instalador
