@@ -287,6 +287,9 @@ tr.inativo td { color: #a9998c; }
 .atalhos button.ativo { background: var(--madeira); color: #fff; border-color: var(--madeira); }
 .aviso { background: var(--amarelo-bg); border: 1px solid #f1dc9c; color: #6d4c00; padding: 10px 14px; border-radius: 10px; font-size: 14px; }
 
+.baixar-programa { margin-top: 14px; text-align: center; }
+.baixar-programa a { color: var(--laranja-2); font-weight: 600; }
+
 /* aviso de pedido pronto: fica por cima de tudo, sem travar o resto da tela */
 #avisos-prontos { position: fixed; left: 0; right: 0; top: 0; z-index: 90; display: flex; justify-content: center; padding: 12px; padding-top: max(12px, env(safe-area-inset-top)); pointer-events: none; }
 .prontos-caixa { pointer-events: auto; width: 100%; max-width: 420px; max-height: 80vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; background: #fffdf9; color: #2a1a10; border: 3px solid #1f8a4c; border-radius: 14px; padding: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.4); animation: pronto-pisca 1s ease-in-out 4; }

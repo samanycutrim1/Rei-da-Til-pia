@@ -1,6 +1,6 @@
 =====================================================================
    REI DA TILÁPIA - BAR E GASTRONOMIA
-   Sistema de Gestão v3.9: Vendas, Estoque, Financeiro,
+   Sistema de Gestão v3.10: Vendas, Estoque, Financeiro,
    Cardápio Digital, Pedidos Online e Auditoria por Câmeras (IA)
 =====================================================================
 
@@ -662,6 +662,17 @@ PROBLEMAS COMUNS
    - O botão grande do pedido vale para TUDO o que ainda falta.
    - A conta da mesa mostra o que já foi servido e o que falta.
    - Não há como desfazer uma marcação: toque com atenção.
+
+ BAIXAR O PROGRAMA PARA WINDOWS PELO LINK (versão 3.10)
+   - Página de download: endereço do site do GitHub + baixar.html (também
+     aparece na tela de entrada do sistema, quando aberta num computador
+     com Windows, e em Sistema e backup > Link do site).
+   - O botão baixa o instalador sempre na versão mais recente.
+   - Se o Windows mostrar "O Windows protegeu o seu computador", clique em
+     "Mais informações" > "Executar assim mesmo".
+   - ATENÇÃO: instalar em outro computador cria um sistema NOVO E VAZIO. Os
+     dados do restaurante ficam no computador do caixa. Para usar os dados
+     em outro aparelho, abra o endereço do sistema no navegador.
 
  CALCULADORA DE CUSTOS E PREÇOS (só administrador)
    1. Menu "Calculadora de preços" > escolha o produto.
