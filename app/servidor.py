@@ -37,7 +37,7 @@ try:
 except ImportError:
     pass
 
-VERSAO = "3.8"
+VERSAO = "3.9"
 PORTA = int(os.environ.get("REI_PORTA", "8080"))
 if getattr(sys, "frozen", False):  # executável gerado pelo PyInstaller
     BASE = os.path.dirname(sys.executable)
@@ -435,6 +435,11 @@ def iniciar_banco():
     adicionar_coluna(con, "vendas", "setor", "TEXT NOT NULL DEFAULT ''")  # '' = misto
     adicionar_coluna(con, "pedidos", "setor", "TEXT NOT NULL DEFAULT ''")
     adicionar_coluna(con, "pedidos", "grupo", "INTEGER")  # parte separada de um pedido do cardápio
+    # versão 3.9: pronto e servido item por item
+    if not novo and "qtd_pronta" not in [r["name"] for r in con.execute("PRAGMA table_info(pedido_itens)")]:
+        copia_pre_migracao(con, "antes_da_versao_3.9.db")
+    adicionar_coluna(con, "pedido_itens", "qtd_pronta", "INTEGER NOT NULL DEFAULT 0")
+    adicionar_coluna(con, "pedido_itens", "qtd_servida", "INTEGER NOT NULL DEFAULT 0")
     con.execute("""CREATE TABLE IF NOT EXISTS trocas_mesa (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         conta_id INTEGER NOT NULL REFERENCES contas(id),
@@ -1565,7 +1570,16 @@ def vendas_com_itens(con, where, args, admin):
         for p in con.execute(f"""SELECT v.id venda_id, i.nome, i.observacao FROM vendas v JOIN pedido_itens i
                                  ON i.pedido_id=v.pedido_id WHERE v.id IN ({marcas}) AND i.observacao<>''""", ids):
             obs.setdefault(p["venda_id"], []).append(f"{p['nome']}: {p['observacao']}")
+        andamento = {}
+        for i in con.execute(f"""SELECT v.id venda_id, p.status, i.* FROM vendas v JOIN pedidos p ON p.id=v.pedido_id
+                                 JOIN pedido_itens i ON i.pedido_id=p.id WHERE v.id IN ({marcas})
+                                 AND p.status IN ('aceito','preparo','pronto') ORDER BY i.id""", ids):
+            pronta, servida = situacao_item(i["status"], i)
+            andamento.setdefault(i["venda_id"], []).append(
+                {"nome": i["nome"], "quantidade": i["quantidade"], "pronta": pronta, "servida": servida})
         for v in vendas:
+            parte = andamento.get(v["id"], [])
+            v["andamento"] = parte if any(x["pronta"] for x in parte) else []
             v["itens"] = itens.get(v["id"], [])
             v["erros"] = erros.get(v["id"], [])
             v["obs_itens"] = obs.get(v["id"], [])
@@ -1925,6 +1939,7 @@ def aplicar_erro(con, erro_id, usuario_id):
                                    (v["pedido_id"],)).fetchone()[0]
             con.execute("UPDATE pedidos SET subtotal=?, total=?, atualizado_em=? WHERE id=?",
                         (subtotal, novo_total, ts, v["pedido_id"]))
+            avancar_pelos_itens(con, v["pedido_id"], usuario_id, ts)
     con.execute(
         "UPDATE erros_pedido SET status='confirmado', resolvido_por=?, resolvido_em=?, valor_retirado=? WHERE id=?",
         (usuario_id, ts, v["total"] - novo_total, erro_id),
@@ -2311,10 +2326,46 @@ def api_pedido_criar(ctx):
     return {"ok": True, "codigo": codigo, "numero": cur.lastrowid}
 
 
+def situacao_item(status, item):
+    """(unidades prontas, unidades servidas). A situação do pedido inteiro vale para todos os itens;
+    antes disso, vale o que foi marcado item por item."""
+    q = item["quantidade"]
+    if status == "entregue":
+        return q, q
+    servida = min(item["qtd_servida"], q)
+    if status in ("pronto", "saiu"):
+        return q, servida
+    return min(max(item["qtd_pronta"], servida), q), servida
+
+
+def avancar_pelos_itens(con, pedido_id, usuario_id, ts):
+    """Quando todos os itens ficam prontos (ou servidos), o pedido inteiro avança. Nunca volta."""
+    p = con.execute("SELECT * FROM pedidos WHERE id=?", (pedido_id,)).fetchone()
+    if not p or p["status"] not in ("aceito", "preparo", "pronto"):
+        return p["status"] if p else None
+    sit = [(i["quantidade"], *situacao_item(p["status"], i))
+           for i in con.execute("SELECT * FROM pedido_itens WHERE pedido_id=?", (pedido_id,))]
+    novo = p["status"]
+    if sit and all(servida == q for q, _, servida in sit):
+        novo = "entregue"
+    elif sit and all(pronta == q for q, pronta, _ in sit):
+        novo = "pronto"
+    elif any(pronta for _, pronta, _ in sit) and novo == "aceito":
+        novo = "preparo"
+    con.execute("UPDATE pedidos SET status=?, atualizado_em=? WHERE id=?", (novo, ts, pedido_id))
+    if novo == "entregue":  # dar baixa
+        con.execute("UPDATE vendas SET entregue_em=?, entregue_por=? WHERE pedido_id=? AND entregue_em IS NULL",
+                    (ts, usuario_id, pedido_id))
+    return novo
+
+
 def pedido_completo(con, p, publico=False):
     d = dict(p)
-    d["itens"] = [{k: i[k] for k in ("produto_id", "nome", "quantidade", "preco_unit", "observacao", "setor")}
-                  for i in itens_com_setor(con, "pedido_itens", "pedido_id", p["id"])]
+    d["itens"] = []
+    for i in itens_com_setor(con, "pedido_itens", "pedido_id", p["id"]):
+        item = {k: i[k] for k in ("id", "produto_id", "nome", "quantidade", "preco_unit", "observacao", "setor")}
+        item["pronta"], item["servida"] = situacao_item(p["status"], i)
+        d["itens"].append(item)
     conta = con.execute("SELECT c.id, c.cliente FROM vendas v JOIN contas c ON c.id=v.conta_id WHERE v.id=?",
                         (p["venda_id"],)).fetchone()
     d["cliente_mesa"] = conta["cliente"] if conta else ""
@@ -2375,6 +2426,42 @@ def api_pedidos(ctx):
     return sem_valores(out)
 
 
+HORAS_AVISO_PRONTO = 4  # pedido esquecido como "pronto" para de avisar depois disso
+
+
+def pedidos_prontos(con, usuario_id):
+    """Itens prontos, ainda não servidos, de pedidos que este usuário atendeu: lançou ou confirmou o
+    pedido, abriu a conta ou lançou outro pedido da mesma mesa. Sem valores: serve a qualquer perfil."""
+    desde = (datetime.now() - timedelta(hours=HORAS_AVISO_PRONTO)).strftime("%Y-%m-%d %H:%M:%S")
+    ps = con.execute(
+        """SELECT p.id, p.status, p.tipo, p.mesa, p.cliente_nome, p.origem, p.setor, c.cliente
+           FROM pedidos p LEFT JOIN vendas v ON v.id=p.venda_id LEFT JOIN contas c ON c.id=v.conta_id
+           WHERE p.status IN ('aceito','preparo','pronto') AND p.atualizado_em>=?
+             AND (p.atendido_por=? OR c.aberta_por=?
+                  OR EXISTS(SELECT 1 FROM vendas o WHERE o.conta_id=v.conta_id AND o.usuario_id=? AND o.status='ok'))
+           ORDER BY p.atualizado_em, p.id""", (desde, usuario_id, usuario_id, usuario_id)).fetchall()
+    avisos = []
+    for p in ps:
+        itens, falta = [], []
+        for i in con.execute("SELECT * FROM pedido_itens WHERE pedido_id=? ORDER BY id", (p["id"],)):
+            pronta, servida = situacao_item(p["status"], i)
+            if pronta > servida:
+                itens.append({"id": i["id"], "pronta": pronta, "texto": f"{pronta - servida}x {i['nome']}"})
+            if i["quantidade"] > pronta:
+                falta.append(f"{i['quantidade'] - pronta}x {i['nome']}")
+        if not itens:
+            continue
+        if p["tipo"] == "mesa":
+            titulo, cliente = rotulo_mesa(numero_mesa(p["mesa"])), p["cliente"] or p["cliente_nome"]
+        else:
+            balcao = p["origem"] == "equipe" and p["tipo"] == "retirada"
+            titulo = f"{'Balcão / viagem' if balcao else TIPOS_PEDIDO.get(p['tipo'], p['tipo'])} #{p['id']}"
+            cliente = p["cliente_nome"]
+        avisos.append({"id": p["id"], "titulo": titulo, "cliente": cliente or "", "setor": p["setor"] or "",
+                       "itens": itens, "falta": falta})
+    return avisos
+
+
 @rota("GET", "/api/pedidos/resumo", "logado")
 def api_pedidos_resumo(ctx):
     r = ctx.con.execute(
@@ -2383,6 +2470,7 @@ def api_pedidos_resumo(ctx):
     pend = ctx.con.execute("SELECT COUNT(*) FROM erros_pedido WHERE status='pendente'").fetchone()[0]
     return {"novos": r["novos"] or 0, "andamento": r["andamento"] or 0, "ultimo": r["ultimo"] or 0,
             "erros_pendentes": pend, "loja_aberta": cfg(ctx.con, "loja_aberta") == "1",
+            "prontos": pedidos_prontos(ctx.con, ctx.usuario["id"]),
             "rev": f"{REVISAO[0]}-{REVISAO[1]}"}
 
 
@@ -2479,6 +2567,31 @@ def api_pedido_status(ctx, id):
                             (ts, ctx.usuario["id"], pid))
     ctx.con.commit()
     return {"ok": True, "impressao": impressao_automatica(ctx.con, *[v for _, v in vendas]) if vendas else None}
+
+
+@rota("POST", "/api/pedidos/{id}/itens/{item}", "pedidos")
+def api_pedido_item(ctx, id, item):
+    """Marca parte do pedido como pronta ou servida (o que sai primeiro não precisa esperar o resto).
+    `ate` é o total de unidades do item que ficam marcadas, para dois toques não somarem em dobro."""
+    p = ctx.con.execute("SELECT * FROM pedidos WHERE id=?", (id,)).fetchone()
+    exigir(p, "Pedido não encontrado.", 404)
+    exigir(p["status"] != "novo", "Confirme o pedido antes de marcar os itens.")
+    exigir(p["status"] in ("aceito", "preparo", "pronto"), "Este pedido já saiu ou foi finalizado.")
+    i = ctx.con.execute("SELECT * FROM pedido_itens WHERE id=? AND pedido_id=?", (item, id)).fetchone()
+    exigir(i, "Item não encontrado neste pedido.", 404)
+    acao = ctx.body.get("acao")
+    exigir(acao in ("pronto", "servido"), "Ação inválida.")
+    exigir(not (acao == "servido" and p["tipo"] == "delivery"), "Na entrega o pedido sai completo.")
+    ate = inteiro(ctx.body.get("ate"), "quantidade", 1, i["quantidade"])
+    pronta, servida = situacao_item(p["status"], i)
+    exigir(ate > (pronta if acao == "pronto" else servida), "Este item já foi marcado. Confira a tela.", 409)
+    if acao == "servido":
+        servida = ate
+    ctx.con.execute("UPDATE pedido_itens SET qtd_pronta=?, qtd_servida=? WHERE id=?",
+                    (max(pronta, ate), servida, i["id"]))
+    status = avancar_pelos_itens(ctx.con, p["id"], ctx.usuario["id"], agora())
+    ctx.con.commit()
+    return {"ok": True, "status": status}
 
 
 # ---- configurações da loja / internet (admin)

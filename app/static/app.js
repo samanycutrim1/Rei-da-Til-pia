@@ -353,6 +353,7 @@ async function sair(silencioso) {
   if (!silencioso && S.token) { try { await api("POST", "/api/logout"); } catch (e) { /* ignora */ } }
   S.token = null; S.usuario = null; S.carrinho = {}; S.brinde = {}; S.brindeMotivo = "";
   clearInterval(S.timerPedidos); S.timerPedidos = null; S.novos = 0; S.errosPend = undefined; S.rev = S.revVista = undefined; avisoConexao(false);
+  S.prontosVistos = []; S.prontosAvisando = []; S.ultimoAvisoPronto = 0; conferirProntos([]); atualizarBadges();
   store("rt_token", null);
   fecharModal();
   render();
@@ -781,6 +782,13 @@ VIEWS.mesas = async () => {
   S.timer = setInterval(() => { if (!$("#modal-raiz .modal") && document.activeElement?.type !== "date") carregar().catch(() => {}); }, 15000);
 };
 
+// o que já saiu de um pedido ainda não entregue por inteiro
+function htmlAndamento(itens) {
+  const lista = (n) => itens.filter((i) => n(i) > 0).map((i) => `${n(i)}× ${esc(i.nome)}`).join(", ");
+  return [["✓✓ Já servido", (i) => i.servida], ["✓ Pronto para servir", (i) => i.pronta - i.servida], ["⏳ Falta sair", (i) => i.quantidade - i.pronta]]
+    .map(([t, n]) => (lista(n) ? `<div class="l2"><b>${t}:</b> ${lista(n)}</div>` : "")).join("");
+}
+
 function htmlPedidoConta(v) {
   const cancelado = v.status !== "ok";
   return `<div class="venda ${cancelado ? "cancelada" : ""}">
@@ -790,6 +798,7 @@ function htmlPedidoConta(v) {
     <div style="margin-top:4px">${v.itens.map((i) => `<div><b>${i.quantidade}×</b> ${esc(i.nome)}${i.brinde ? " 🎁" : ""}${vePrecos() && !i.brinde ? ` <span class="muted small">${R(i.quantidade * i.preco_unit)}</span>` : ""}</div>`).join("")}</div>
     ${(v.obs_itens || []).length ? `<div class="l2">↳ ${v.obs_itens.map(esc).join(" · ")}</div>` : ""}
     ${v.observacao ? `<div class="l2">Obs.: ${esc(v.observacao)}</div>` : ""}
+    ${cancelado ? "" : htmlAndamento(v.andamento || [])}
     ${cancelado ? `<div class="l2 neg">Cancelado por ${esc(v.cancelada_por_nome || "")} às ${horaBR(v.cancelada_em)} — ${esc(v.motivo_cancelamento || "")}</div>` : ""}
     ${htmlErrosVenda(v)}
     ${cancelado || !podePedir() ? "" : `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
@@ -2117,12 +2126,15 @@ S.novos = 0;
 S.ultimoPedido = null;
 S.somMudo = store("rt_mudo") === "1";
 let audioCtx = null;
-document.addEventListener("click", () => {
+function liberarAudio() {
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === "suspended") audioCtx.resume();
-  } catch (e) { /* sem áudio */ }
-}, { passive: true });
+    return audioCtx.state === "suspended" ? audioCtx.resume().catch(() => {}) : Promise.resolve();
+  } catch (e) { return Promise.resolve(); /* sem áudio */ }
+}
+document.addEventListener("click", liberarAudio, { passive: true });
+// no aplicativo Android o som pode tocar sem esperar um toque na tela
+if (window.AndroidApp) liberarAudio();
 
 function tocarAlerta() {
   if (S.somMudo || !audioCtx) return;
@@ -2143,6 +2155,111 @@ function tocarAlerta() {
   if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
 }
 
+// ---------------------------------------------- aviso de pedido pronto ---
+// Cada aparelho avisa quem atendeu (o servidor manda só os pedidos da pessoa logada). O aviso fica
+// na tela até tocar em "Ok" ou até alguém dar baixa; enquanto isso o som repete.
+const REPETIR_PRONTO = 20000;
+S.prontos = [];
+
+const chaveProntos = () => `rt_prontos_${S.usuario.id}`;
+function prontosVistos() {
+  try {
+    const v = JSON.parse(store(chaveProntos()) || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch (e) { return []; }
+}
+
+// o que esta pessoa já viu (ou marcou como pronto neste aparelho) não avisa de novo
+// a chave muda quando mais unidades do item ficam prontas, e aí avisa de novo
+const chaveItemPronto = (i) => `${i.id}:${i.pronta}`;
+function marcarProntoVisto(...chaves) {
+  const vistos = [...prontosVistos().filter((x) => !chaves.includes(x)), ...chaves];
+  store(chaveProntos(), JSON.stringify(vistos.slice(-600)));
+  S.prontosVistos = vistos; // vale mesmo se o navegador não guardar nada
+}
+
+// melodia diferente e mais longa que a de pedido novo
+function tocarPronto() {
+  if (S.somMudo) return;
+  if (audioCtx && audioCtx.state === "running") {
+    try {
+      const t0 = audioCtx.currentTime;
+      [660, 880, 1100, 1320, 0, 660, 880, 1100, 1320].forEach((f, i) => {
+        if (!f) return;
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain(), d = i * 0.14;
+        o.type = "triangle";
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t0 + d);
+        g.gain.exponentialRampToValueAtTime(0.6, t0 + d + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.13);
+        o.connect(g).connect(audioCtx.destination);
+        o.start(t0 + d);
+        o.stop(t0 + d + 0.14);
+      });
+    } catch (e) { /* */ }
+  }
+  if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400]);
+}
+
+function conferirProntos(lista) {
+  S.prontos = lista || [];
+  if (!S.usuario) { S.prontos = []; S.prontosAvisando = []; S.prontosPendentes = []; desenharProntos([]); return; }
+  const vistos = new Set([...prontosVistos(), ...(S.prontosVistos || [])]);
+  const pendentes = S.prontos.map((p) => ({ ...p, itens: p.itens.filter((i) => !vistos.has(chaveItemPronto(i))) }))
+    .filter((p) => p.itens.length);
+  const chaves = pendentes.flatMap((p) => p.itens.map(chaveItemPronto));
+  const chegou = chaves.some((k) => !(S.prontosAvisando || []).includes(k));
+  S.prontosAvisando = chaves;
+  S.prontosPendentes = pendentes;
+  desenharProntos(pendentes);
+  if (pendentes.length && (chegou || Date.now() - (S.ultimoAvisoPronto || 0) >= REPETIR_PRONTO)) {
+    S.ultimoAvisoPronto = Date.now();
+    tocarPronto();
+  }
+}
+
+function desenharProntos(pendentes) {
+  let el = $("#avisos-prontos");
+  if (!pendentes.length) { if (el) el.remove(); return; }
+  const semSom = S.somMudo ? "mudo" : !audioCtx || audioCtx.state !== "running" ? "toque" : "";
+  const marca = JSON.stringify([pendentes, semSom]);
+  if (el && el.dataset.marca === marca) return; // não redesenha à toa (o botão piscaria)
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "avisos-prontos";
+    el.setAttribute("role", "alert");
+    document.body.appendChild(el);
+  }
+  el.dataset.marca = marca;
+  el.innerHTML = `
+    <div class="prontos-caixa">
+      <div class="prontos-tit">✅ ${pendentes.length > 1 ? `${pendentes.length} pedidos prontos!` : "Pedido pronto!"}</div>
+      ${semSom === "mudo" ? `<button class="btn btn-sm" onclick="ligarSomProntos()">🔕 Som desligado neste aparelho: ligar</button>`
+        : semSom === "toque" ? `<button class="btn btn-sm" onclick="ligarSomProntos()">🔈 Toque aqui para ativar o som</button>` : ""}
+      ${pendentes.map((p) => `<div class="pronto-item">
+        <div class="pronto-onde">${esc(p.titulo)}${p.cliente ? ` · ${esc(p.cliente)}` : ""} ${tagSetor(p.setor)}</div>
+        <div class="pronto-itens">${p.itens.map((i) => esc(i.texto)).join("<br>")}</div>
+        ${p.falta.length ? `<div class="muted small">Ainda falta sair: ${p.falta.map(esc).join(", ")}</div>` : ""}
+        <button class="btn btn-pri btn-bloco" onclick="okPronto(${Number(p.id)})">Ok, vou buscar</button>
+      </div>`).join("")}
+    </div>`;
+}
+
+function okPronto(id) {
+  const p = (S.prontosPendentes || []).find((x) => x.id === id);
+  if (p) marcarProntoVisto(...p.itens.map(chaveItemPronto));
+  conferirProntos(S.prontos);
+  atualizarBadges();
+}
+
+function ligarSomProntos() {
+  S.somMudo = false;
+  store("rt_mudo", "0");
+  S.ultimoAvisoPronto = 0;
+  // o próprio toque libera o áudio; espera ele ligar antes de tocar
+  liberarAudio().then(() => conferirProntos(S.prontos));
+}
+
 function atualizarBadges() {
   document.querySelectorAll(".badge-erro").forEach((b) => {
     b.textContent = S.errosPend || "";
@@ -2152,7 +2269,9 @@ function atualizarBadges() {
     b.textContent = S.novos || "";
     b.classList.toggle("hidden", !S.novos);
   });
-  document.title = S.novos ? `(${S.novos}) Novo pedido · Rei da Tilápia` : "Rei da Tilápia · Gestão";
+  const prontos = (S.prontosPendentes || []).length;
+  document.title = prontos ? `(${prontos}) Pedido PRONTO · Rei da Tilápia`
+    : S.novos ? `(${S.novos}) Novo pedido · Rei da Tilápia` : "Rei da Tilápia · Gestão";
 }
 
 // ------------------------------------------------------------ tempo real --
@@ -2244,6 +2363,7 @@ async function verificarPedidos() {
   S.novos = podePedir() ? r.novos : 0; // a cobrança não recebe o alarme de pedidos
   const antes = S.errosPend;
   S.errosPend = isAdmin() ? r.erros_pendentes || 0 : 0;
+  conferirProntos(r.prontos);
   atualizarBadges();
   if (isAdmin() && antes !== undefined && S.errosPend > antes) {
     tocarAlerta();
@@ -2280,8 +2400,43 @@ S.setorPed = store("rt_setor") || ""; // cada aparelho lembra se é da cozinha o
 const temSetor = (p, s) => (p.setor ? p.setor === s : p.itens.some((i) => i.setor === s));
 function escolherSetor(s) { S.setorPed = s; store("rt_setor", s || null); VIEWS.pedidos(); }
 const setoresDoPedido = (p) => Object.keys(SETORES).filter((s) => temSetor(p, s));
+const emPreparo = (p) => ["aceito", "preparo", "pronto"].includes(p.status);
+// pedido com mais de uma unidade: dá para soltar e servir o que ficou pronto primeiro
+const porItem = (p) => emPreparo(p) && p.itens.reduce((n, i) => n + i.quantidade, 0) > 1;
+const parteServida = (p) => emPreparo(p) && p.itens.some((i) => i.servida);
+const partePronta = (p) => ["aceito", "preparo"].includes(p.status) && p.itens.some((i) => i.pronta);
+
+function htmlSituacaoItem(p, i) {
+  const q = i.quantidade;
+  const fim = ROTULO_FIM[p.tipo].toLowerCase();
+  const plural = (n, palavra) => `${n < q ? `${n} de ${q} ` : ""}${palavra}${n > 1 && n < q ? "s" : ""}`;
+  const marca = [];
+  if (i.servida) marca.push(`<span class="tag ok">✓✓ ${plural(i.servida, fim)}</span>`);
+  if (i.pronta > i.servida) marca.push(`<span class="tag alerta">✓ ${plural(i.pronta - i.servida, "pronto")}</span>`);
+  const botao = (acao, ate, texto, cls = "") => `<button class="btn btn-sm ${cls}" onclick="marcarItem(this, ${p.id}, ${i.id}, '${acao}', ${ate})">${texto}</button>`;
+  const botoes = [];
+  const falta = q - i.pronta;
+  if (falta === 1) botoes.push(botao("pronto", q, q > 1 ? "1 pronto" : "Pronto"));
+  else if (falta > 1) botoes.push(botao("pronto", i.pronta + 1, "1 pronto"), botao("pronto", q, `${falta} prontos`));
+  const aServir = p.tipo === "delivery" ? 0 : i.pronta - i.servida;
+  if (aServir === 1) botoes.push(botao("servido", i.pronta, q > 1 ? `1 ${fim}` : ROTULO_FIM[p.tipo], "btn-pri"));
+  else if (aServir > 1) botoes.push(botao("servido", i.servida + 1, `1 ${fim}`), botao("servido", i.pronta, `${aServir} ${fim}s`, "btn-pri"));
+  return `<div class="item-acoes">${marca.join("")}${botoes.join("")}</div>`;
+}
+
+function marcarItem(btn, pedido, item, acao, ate) {
+  executar(btn, async () => {
+    const tipo = (window._pedidos || []).find((x) => x.id === pedido)?.tipo;
+    if (acao === "pronto") marcarProntoVisto(chaveItemPronto({ id: item, pronta: ate })); // quem marcou já sabe
+    await api("POST", `/api/pedidos/${pedido}/itens/${item}`, { acao, ate });
+    toast(acao === "pronto" ? "Item marcado como pronto ✓" : `Item ${(ROTULO_FIM[tipo] || "Servido").toLowerCase()} ✓`);
+    await verificarPedidos();
+    await VIEWS.pedidos();
+  });
+}
+
 function htmlItensPedido(p) {
-  const item = (i) => `<div><b>${i.quantidade}×</b> ${esc(i.nome)}${i.observacao ? `<div class="obs">↳ ${esc(i.observacao)}</div>` : ""}</div>`;
+  const item = (i) => `<div class="${porItem(p) ? "item-ped" : ""}"><b>${i.quantidade}×</b> ${esc(i.nome)}${i.observacao ? `<div class="obs">↳ ${esc(i.observacao)}</div>` : ""}${porItem(p) ? htmlSituacaoItem(p, i) : ""}</div>`;
   const setores = setoresDoPedido(p);
   if (setores.length < 2) return p.itens.map(item).join("");
   return setores.map((s) => `${tituloSetor(s)}${p.itens.filter((i) => i.setor === s).map(item).join("")}`).join("");
@@ -2297,7 +2452,9 @@ function htmlPedido(p) {
     .filter(([s]) => !(s === "saiu" && p.tipo !== "delivery"))
     .map(([s, t, cls]) => {
       const setor = SETORES[p.setor] ? ` · ${SETORES[p.setor].nome.toUpperCase()}` : "";
-      const texto = s === "entregue" ? ROTULO_FIM[p.tipo] + setor : t;
+      let texto = s === "entregue" ? ROTULO_FIM[p.tipo] + setor : t;
+      if (s === "pronto" && (partePronta(p) || parteServida(p))) texto = "Marcar o restante como pronto";
+      if (s === "entregue" && parteServida(p)) texto = `${ROTULO_FIM[p.tipo]}: todo o restante${setor}`;
       let classe = s === "entregue" && p.tipo !== "delivery" && p.status === "pronto" ? "btn-pri" : cls;
       if (s === "entregue" && SETORES[p.setor]) classe = `btn-pri btn-${p.setor}`;
       return `<button class="btn ${classe}" onclick="mudarPedido(this, ${p.id}, '${s}')">${texto}</button>`;
@@ -2314,7 +2471,7 @@ function htmlPedido(p) {
     <div class="ped-cab">
       <b>#${p.id}</b>
       <span class="tag ${p.tipo === "delivery" ? "admin" : ""}">${esc(p.tipo_rotulo)}${p.mesa ? " " + esc(p.mesa) : ""}</span>
-      <span class="tag ${cls}">${esc(p.status_rotulo)}</span>
+      <span class="tag ${cls}">${esc(p.status_rotulo)}</span>${parteServida(p) ? `<span class="tag alerta">Parte já servida</span>` : partePronta(p) ? `<span class="tag alerta">Parte pronta</span>` : ""}
       <span class="muted small ${atrasado ? "neg" : ""}" style="margin-left:auto">${horaBR(p.criado_em)} · há ${min} min</span>
     </div>
     <div class="ped-corpo">
@@ -2360,7 +2517,7 @@ VIEWS.pedidos = async (silencioso) => {
       return `<div class="coluna-ped"><div class="coluna-tit">${titulo} <span class="tag">${ps.length}</span></div>${ps.map(htmlPedido).join("") || `<div class="vazio small">Nenhum</div>`}</div>`;
     };
     corpo = `
-      ${S.somMudo ? "" : `<div class="muted small">Deixe esta tela aberta: um alarme toca quando chegar pedido. (Clique uma vez na página para liberar o som.)</div>`}
+      ${S.somMudo ? "" : `<div class="muted small">Deixe o sistema aberto: um alarme toca quando chegar pedido. Quando a cozinha ou o bar tocar em <b>pronto</b>, quem atendeu é avisado no próprio aparelho. (Toque uma vez na tela para liberar o som.)</div>`}
       <div class="colunas-ped">
         ${col("🆕 Novos (aguardando)", ["novo"])}
         ${col("👨‍🍳 Confirmados / em preparo", ["aceito", "preparo"])}
@@ -2376,6 +2533,10 @@ VIEWS.pedidos = async (silencioso) => {
 function mudarPedido(btn, id, status) {
   executar(btn, async () => {
     const r = await api("POST", `/api/pedidos/${id}/status`, { status });
+    if (status === "pronto") { // quem marcou não precisa ser avisado
+      const p = (window._pedidos || []).find((x) => x.id === id);
+      if (p) marcarProntoVisto(...p.itens.map((i) => chaveItemPronto({ id: i.id, pronta: i.quantidade })));
+    }
     toast(status === "aceito" ? "Pedido confirmado e registrado nas vendas ✓" : "Pedido atualizado ✓");
     if (r.impressao && !r.impressao.ok) toast(r.impressao.erro, true);
     await verificarPedidos();

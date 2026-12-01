@@ -60,7 +60,8 @@ public class MainActivity extends AppCompatActivity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        s.setMediaPlaybackRequiresUserGesture(true);
+        // o aviso de pedido pronto precisa tocar mesmo sem ninguém ter tocado na tela
+        s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         web.addJavascriptInterface(new Ponte(), "AndroidApp");
         web.setWebChromeClient(new WebChromeClient());

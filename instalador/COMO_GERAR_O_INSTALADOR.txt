@@ -20,12 +20,12 @@ Requisitos: Windows 10/11 64 bits com Python 3.11 e NSIS 3 instalados
 2) Copie para a pasta "instalador": a pasta app\dist (como "dist"),
    app\static (como "static") e o manual como "Manual.txt".
 
-3) makensis instalador.nsi   ->  ReiDaTilapia_Instalador_v3.8.exe
+3) makensis instalador.nsi   ->  ReiDaTilapia_Instalador_v3.9.exe
 
 4) Publicar a atualizacao (o programa instalado passa a oferece-la):
-   py -3.11 instalador\preparar_atualizacao.py instalador\ReiDaTilapia_Instalador_v3.8.exe "O que mudou"
+   py -3.11 instalador\preparar_atualizacao.py instalador\ReiDaTilapia_Instalador_v3.9.exe "O que mudou"
    git add download\atualizacao.json
-   git add -f download\ReiDaTilapia_Instalador_v3.8.exe
+   git add -f download\ReiDaTilapia_Instalador_v3.9.exe
    e envie ao GitHub (commit e push). Envie os dois arquivos juntos.
 
 Para testar sem instalar:  py -3.11 app\app_desktop.py
@@ -33,6 +33,6 @@ Modo console antigo:       py -3.11 app\servidor.py
 
 SEM INSTALAR NADA (GitHub): envie a pasta do projeto para um repositorio
 no GitHub, va em Actions > "Gerar instalador do Windows" > Run workflow e baixe
-o ReiDaTilapia_Instalador_v3.8.exe em Artifacts. O fluxo fica em
+o ReiDaTilapia_Instalador_v3.9.exe em Artifacts. O fluxo fica em
 .github/workflows/gerar-instalador.yml (copie o manual como "Manual do sistema.txt"
 na raiz do repositorio, como esta aqui).

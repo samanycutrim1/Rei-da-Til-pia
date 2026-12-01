@@ -287,6 +287,17 @@ tr.inativo td { color: #a9998c; }
 .atalhos button.ativo { background: var(--madeira); color: #fff; border-color: var(--madeira); }
 .aviso { background: var(--amarelo-bg); border: 1px solid #f1dc9c; color: #6d4c00; padding: 10px 14px; border-radius: 10px; font-size: 14px; }
 
+/* aviso de pedido pronto: fica por cima de tudo, sem travar o resto da tela */
+#avisos-prontos { position: fixed; left: 0; right: 0; top: 0; z-index: 90; display: flex; justify-content: center; padding: 12px; padding-top: max(12px, env(safe-area-inset-top)); pointer-events: none; }
+.prontos-caixa { pointer-events: auto; width: 100%; max-width: 420px; max-height: 80vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; background: #fffdf9; color: #2a1a10; border: 3px solid #1f8a4c; border-radius: 14px; padding: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.4); animation: pronto-pisca 1s ease-in-out 4; }
+.prontos-tit { font-size: 20px; font-weight: 800; color: #176b3a; text-align: center; }
+.pronto-item { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--borda); padding-top: 10px; }
+.pronto-onde { font-size: 22px; font-weight: 800; overflow-wrap: anywhere; }
+.pronto-onde .tag { font-size: 13px; vertical-align: middle; }
+.pronto-itens { font-size: 15px; }
+@keyframes pronto-pisca { 50% { border-color: #e8731c; box-shadow: 0 0 0 6px rgba(232,115,28,.45); } }
+@media (prefers-reduced-motion: reduce) { .prontos-caixa { animation: none; } }
+
 /* impressão de comanda */
 #impressao { display: none; }
 @media print {
@@ -331,6 +342,10 @@ tr.inativo td { color: #a9998c; }
 .ped-end { background: #fff4e8; border-radius: 8px; padding: 6px 8px; }
 .ped-itens { display: grid; gap: 4px; border-left: 3px solid var(--laranja); padding-left: 8px; }
 .ped-itens .obs { color: var(--vermelho); font-size: 13px; font-weight: 600; padding-left: 14px; }
+.item-ped { border-bottom: 1px dashed var(--borda); padding-bottom: 8px; }
+.item-ped:last-child { border-bottom: 0; padding-bottom: 0; }
+.item-acoes { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.item-acoes .btn { min-height: 38px; }
 .obs-geral { background: var(--amarelo-bg); border-radius: 8px; padding: 6px 8px; font-weight: 600; }
 .ped-total { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; border-top: 1px dashed var(--borda); padding-top: 8px; }
 .ped-total b { font-size: 17px; }

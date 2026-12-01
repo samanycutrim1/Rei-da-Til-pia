@@ -1,90 +1,77 @@
-COMO LIGAR O DOMÍNIO reidatilapia.com.br
-========================================
+COMO LIGAR O DOMÍNIO reidatilapia.com.br PELA CLOUDFLARE
+=========================================================
 
 COMO FICA
-  https://reidatilapia.com.br          site do restaurante, publicado pelo
-                                       GitHub. É a "porta de entrada": leva o
-                                       celular até o computador do caixa.
-  Computador do caixa                  é onde o sistema e os dados ficam.
-                                       O GitHub NÃO roda o sistema.
+  https://reidatilapia.com.br             sistema da equipe, em tempo real
+  https://reidatilapia.com.br/cardapio    cardápio dos clientes
 
-  Só com a PARTE 1: o domínio abre o site. Com o link rápido, o endereço do
-  caixa ainda muda quando o computador reinicia (leia o QR Code de novo).
-  Com a PARTE 2: o endereço do caixa fica fixo e nada mais muda.
+  O endereço não muda mais, mesmo reiniciando o computador. O sistema e os
+  dados continuam no computador do caixa, que precisa ficar ligado, com o
+  programa aberto e com internet.
 
-Situação conferida em 30/11/2026: o domínio usa os servidores DNS do
-registro.br e ainda não aponta para lugar nenhum.
+  O GitHub continua guardando o aplicativo Android e as atualizações do
+  programa. Ele NÃO usa o domínio.
 
-
-PARTE 1 - O DOMÍNIO PELO GITHUB (gratuito)
-------------------------------------------
-
-PASSO 1 - no GitHub (faça este primeiro)
-   1. Entre em https://github.com com a conta samanycutrim1.
-   2. Repositório Rei-da-Til-pia > Settings > Pages.
-   3. Em "Custom domain" digite  reidatilapia.com.br  e clique em Save.
-   (Recomendado: em Settings da CONTA > Pages > "Add a domain", verifique o
-    domínio com o registro TXT que o GitHub mostrar. Isso impede que outra
-    pessoa use o seu domínio no GitHub.)
-
-PASSO 2 - no registro.br
-   1. Entre em https://registro.br > clique no domínio > DNS >
-      "Configurar zona DNS" (se aparecer, ative o modo avançado).
-   2. Não troque os servidores DNS. Apenas crie estes registros:
-
-      Tipo    Nome               Valor
-      A       (vazio)            185.199.108.153
-      A       (vazio)            185.199.109.153
-      A       (vazio)            185.199.110.153
-      A       (vazio)            185.199.111.153
-      AAAA    (vazio)            2606:50c0:8000::153
-      AAAA    (vazio)            2606:50c0:8001::153
-      AAAA    (vazio)            2606:50c0:8002::153
-      AAAA    (vazio)            2606:50c0:8003::153
-      CNAME   www                samanycutrim1.github.io
-
-   3. Salve e aguarde (de alguns minutos até 1 dia).
-
-PASSO 3 - de volta ao GitHub
-   1. Settings > Pages: quando aparecer a conferência do DNS em verde,
-      marque "Enforce HTTPS" (o certificado pode levar até 1 hora).
-   2. Abra https://reidatilapia.com.br no celular.
-   O endereço antigo (samanycutrim1.github.io/Rei-da-Til-pia) passa a levar
-   sozinho para o domínio.
-
-PASSO 4 - no sistema (versão 3.8 ou mais nova)
-   Sistema e backup > "Link do site para a equipe" > "Endereço do site":
-   https://reidatilapia.com.br > "Usar este endereço".
+ANTES DE COMEÇAR
+  Troque as senhas fracas: com o domínio, qualquer pessoa consegue abrir a
+  tela de login.
 
 
-PARTE 2 - ENDEREÇO DO CAIXA QUE NUNCA MUDA (Cloudflare, gratuita)
------------------------------------------------------------------
-Resultado: https://sistema.reidatilapia.com.br aponta direto para o caixa.
+PASSO 1 - tirar o domínio do GitHub (faça primeiro)
+   1. Abra https://github.com/samanycutrim1/Rei-da-Til-pia/settings/pages
+   2. Em "Custom domain", clique em "Remove".
+   Enquanto o domínio estiver ali, o link antigo do site e o download do
+   aplicativo Android não funcionam.
+   NÃO crie no registro.br nem na Cloudflare os endereços 185.199.x.x do
+   GitHub. Se já criou, apague.
 
-ANTES: troque as senhas fracas. Com endereço fixo na internet, qualquer
-pessoa consegue abrir a tela de login.
+PASSO 2 - Cloudflare
+   1. Crie sua conta em https://dash.cloudflare.com
+   2. "Add a domain" (Adicionar domínio) > reidatilapia.com.br > plano Free.
+   3. A Cloudflare mostra DOIS servidores DNS (nameservers). Copie.
 
-   1. Crie sua conta em https://dash.cloudflare.com e adicione o domínio
-      reidatilapia.com.br no plano Free.
-   2. Confira se a Cloudflare copiou TODOS os registros da Parte 1. Deixe
-      cada um deles como "DNS only" (nuvem cinza).
-   3. No registro.br: DNS > "Alterar servidores DNS" > cole os dois da
-      Cloudflare. Aguarde a Cloudflare avisar que o domínio está ativo.
-   4. Na Cloudflare: Zero Trust > Networks > Tunnels (em algumas contas:
-      Networks > Connectors > Cloudflare Tunnels) > "Create a tunnel" >
-      Cloudflared > nome: caixa > Save.
-   5. Não precisa instalar nada: copie só o TOKEN (o texto longo depois de
-      "--token" ou de "service install").
-   6. "Public Hostname" (ou "Published application routes"):
-         Subdomain: sistema      Domain: reidatilapia.com.br
-         Type: HTTP              URL: localhost:8080
-   7. No sistema: Cardápio online > Acesso pela internet > "Endereço fixo",
-      informe https://sistema.reidatilapia.com.br, cole o token > Aplicar,
-      e marque "Permitir que a equipe entre no sistema pela internet".
-   8. No celular, sem Wi-Fi, abra https://sistema.reidatilapia.com.br
-   9. Peça ao suporte para gravar esse endereço no arquivo web/conexao.json
-      do GitHub: assim https://reidatilapia.com.br abre o sistema sozinho,
-      sem QR Code.
-  10. Cardápio online > "Imprimir QR das mesas": REIMPRIMA os QR Codes.
+PASSO 3 - registro.br
+   1. Entre em https://registro.br e clique no domínio.
+   2. DNS > "Alterar servidores DNS" > cole os dois da Cloudflare > Salvar.
+   3. Aguarde a Cloudflare avisar que o domínio está ativo (de alguns
+      minutos até 1 dia).
+
+PASSO 4 - criar o túnel (na Cloudflare)
+   1. No menu da conta: Networking (Redes) > Tunnels (Túneis). Pode ser
+      pedido um cartão mesmo no plano gratuito.
+   2. "Create Tunnel" (Criar túnel) > nome: caixa.
+   3. Não precisa instalar nada: copie só o TOKEN (o texto longo que
+      aparece depois de "--token" ou de "service install", começando em
+      "eyJ").
+   4. Clique no nome do túnel > aba "Routes" (Rotas) > "Add route" >
+      "Published application" (Aplicativo publicado):
+         Subdomain:   (deixe vazio)
+         Domain:      reidatilapia.com.br
+         Path:        (deixe vazio)
+         Service URL: http://localhost:8080
+      Salve. Se avisar que já existe um registro com esse nome, apague o
+      registro antigo em DNS > Records e salve de novo.
+      Atenção: a tela geral "Rotas", com as opções CIDR e Hostname, é de
+      rede privada e não serve.
+   5. Abra o domínio > SSL/TLS > Edge Certificates (Certificados de borda)
+      > ligue "Always Use HTTPS" (Sempre usar HTTPS).
+
+PASSO 5 - no sistema (computador do caixa, como administrador)
+   1. Cardápio online > Acesso pela internet > "Endereço fixo".
+   2. Endereço público: https://reidatilapia.com.br
+   3. Cole o token > Aplicar. Espere aparecer como ativo.
+   4. Marque "Permitir que a equipe entre no sistema pela internet".
+   Não altere o campo "Endereço do site (domínio no GitHub)".
+
+PASSO 6 - celulares e QR Codes
+   1. Teste com o celular SEM o Wi-Fi: https://reidatilapia.com.br
+   2. Equipe: Sistema e backup > "Link do site para a equipe" (o QR Code já
+      abre o domínio). No aplicativo Android, informe reidatilapia.com.br
+      (use "Alterar endereço do computador" na tela de entrada).
+   3. Clientes: Cardápio online > "Imprimir QR das mesas": REIMPRIMA.
+
+SEM INTERNET
+   No Wi-Fi do restaurante, use o endereço local que aparece no ícone ao
+   lado do relógio (ex.: 192.168.x.x:8080).
 
 O TOKEN é uma chave de acesso: não envie por mensagem nem guarde no GitHub.

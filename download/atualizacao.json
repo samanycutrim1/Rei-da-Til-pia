@@ -1,7 +1,7 @@
 {
-  "versao": "3.8",
-  "arquivo": "ReiDaTilapia_Instalador_v3.8.exe",
-  "tamanho": 16376321,
-  "sha256": "a4bdcd6e831d66c7f8d960eaf2f84284184ad89e23372ef8d9cc56a434143ab0",
-  "notas": "Atualização pelo próprio sistema (Sistema e backup > Atualizar agora) e endereço do site com domínio próprio."
+  "versao": "3.9",
+  "arquivo": "ReiDaTilapia_Instalador_v3.9.exe",
+  "tamanho": 16384873,
+  "sha256": "3056085498300404f358b288ff2accad868c1c039c1130eaef9115c7ae4dd770",
+  "notas": "Aviso com som e na tela para quem atendeu quando o pedido fica pronto. Agora dá para marcar pronto e servido item por item, deixando o restante pendente."
 }

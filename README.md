@@ -1,4 +1,4 @@
-# Rei da Tilápia · Sistema de Gestão (v3.8)
+# Rei da Tilápia · Sistema de Gestão (v3.9)
 
 **Mesas e contas**, pedidos, impressão de comandas (Bematech MP-4200 TH), **pedido incluído errado / descartes**, estoque, financeiro, cardápio digital com QR Code, pedidos online e auditoria por câmeras.
 
@@ -7,11 +7,11 @@
 - **Só cobrança:** recebe e fecha comandas, sem lançar pedidos. Nenhum desses três vê o financeiro.
 - **Administrador:** vê tudo, incluindo a calculadora de custos e preços.
 
-Os pedidos de **cozinha** e de **bar** saem separados, cada um com a sua comanda e a sua baixa. Para um endereço próprio, veja `Como ligar o dominio.txt`.
+Os pedidos de **cozinha** e de **bar** saem separados, cada um com a sua comanda e a sua baixa. Quando um pedido fica **pronto**, quem atendeu a mesa recebe um aviso com som. Dá para marcar **pronto** e **servido** item por item. Para um endereço próprio, veja `Como ligar o dominio.txt`.
 
 ## Baixar o programa para Windows
 
-**[Baixar ReiDaTilapia_Instalador_v3.8.exe](download/ReiDaTilapia_Instalador_v3.8.exe)** (na página que abrir, use o botão de download). Instale no computador do caixa. O projeto do app Android está na pasta `android/`.
+**[Baixar ReiDaTilapia_Instalador_v3.9.exe](download/ReiDaTilapia_Instalador_v3.9.exe)** (na página que abrir, use o botão de download). Instale no computador do caixa. O projeto do app Android está na pasta `android/`.
 
 | Versão | Onde roda | Dados | Vários aparelhos | Câmeras / pedidos pela internet |
 |---|---|---|---|---|
@@ -27,7 +27,7 @@ Os pedidos de **cozinha** e de **bar** saem separados, cada um com a sua comanda
    ```
    git init -b main
    git add .
-   git commit -m "Rei da Tilapia v3.8"
+   git commit -m "Rei da Tilapia v3.9"
    git remote add origin https://github.com/SEU-USUARIO/SEU-REPOSITORIO.git
    git push -u origin main
    ```

@@ -1,6 +1,6 @@
 =====================================================================
    REI DA TILÁPIA - BAR E GASTRONOMIA
-   Sistema de Gestão v3.8: Vendas, Estoque, Financeiro,
+   Sistema de Gestão v3.9: Vendas, Estoque, Financeiro,
    Cardápio Digital, Pedidos Online e Auditoria por Câmeras (IA)
 =====================================================================
 
@@ -602,11 +602,11 @@ PROBLEMAS COMUNS
    - Para desligar só um tipo (mesa, retirada ou entrega): menu
      "Cardápio online".
 
- DOMÍNIO PELO GITHUB
+ DOMÍNIO reidatilapia.com.br (pela Cloudflare)
    - Siga o arquivo "Como ligar o dominio.txt".
-   - Quando https://reidatilapia.com.br abrir o site: Sistema e backup >
-     "Endereço do site" > "Usar este endereço". O QR Code passa a usar o
-     domínio.
+   - O QR Code de Sistema e backup passa a usar o domínio sozinho.
+   - NÃO altere o campo "Endereço do site (domínio no GitHub)" nem use o
+     botão "Usar este endereço": eles não servem para este domínio.
 
  APP ANDROID E ACESSO PELO LINK
    - Android: abra o link do site no celular e toque em "Baixar o
@@ -634,6 +634,34 @@ PROBLEMAS COMUNS
    - ANTES DE USAR: em Produtos e estoque > "Cozinha ou bar", confira para
      onde vai cada produto. Os marcados em amarelo têm nome de bebida e
      estão indo para a cozinha.
+
+ AVISO DE PEDIDO PRONTO (versão 3.9)
+   - Quando a cozinha ou o bar tocar em "Marcar como pronto" (ou "Já está
+     pronto") na aba Pedidos, quem atendeu a mesa recebe um aviso na tela,
+     com som: mesa, nome do cliente, setor e itens.
+   - Recebe o aviso quem lançou ou confirmou um pedido daquela mesa, com o
+     próprio login. Cada pessoa deve usar o SEU usuário.
+   - "Ok, vou buscar" fecha o aviso naquele aparelho. Ele também some quando
+     alguém dá baixa. Enquanto estiver na tela, o som repete a cada 20 s.
+   - Quem marcou o pedido como pronto não recebe o aviso no mesmo aparelho.
+   - O aviso só chega com o sistema ABERTO e a tela do celular ligada.
+   - No navegador, toque uma vez na tela depois de abrir, para liberar o
+     som. Deixe o volume alto e o botão "Som ligado" (aba Pedidos).
+   - Depois de 4 horas, um pedido esquecido como "pronto" para de avisar.
+
+ PRONTO E SERVIDO ITEM POR ITEM (versão 3.9)
+   - Na aba Pedidos, quando o pedido tem mais de um item (ou mais de uma
+     unidade), cada item tem os seus botões.
+   - "Pronto" (ou "1 pronto") solta só aquele item: quem atendeu recebe o
+     aviso, com o que ainda falta sair.
+   - "Servido" (ou "1 servido") dá baixa só naquele item. O restante
+     continua pendente. Na retirada o botão é "Retirado". Na entrega
+     (delivery) o pedido sai completo.
+   - Quando todos os itens ficam prontos ou servidos, o pedido avança
+     sozinho.
+   - O botão grande do pedido vale para TUDO o que ainda falta.
+   - A conta da mesa mostra o que já foi servido e o que falta.
+   - Não há como desfazer uma marcação: toque com atenção.
 
  CALCULADORA DE CUSTOS E PREÇOS (só administrador)
    1. Menu "Calculadora de preços" > escolha o produto.
