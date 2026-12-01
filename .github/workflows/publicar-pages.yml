@@ -1,5 +1,6 @@
 # Publica a versão no navegador no GitHub Pages a cada envio para a branch main.
 # Ative uma vez: Settings > Pages > Build and deployment > Source = "GitHub Actions".
+# O instalador mais recente de download/ vai junto, em app/ReiDaTilapia_Instalador.exe (baixar.html).
 name: Publicar no GitHub Pages
 on:
   push:
