@@ -2034,6 +2034,32 @@ function htmlImpressora(d) {
       <div class="muted small">Instale o driver da Bematech MP-4200 TH no computador do caixa e ligue a impressora antes. Se a impressora não aparecer na lista, ela ainda não está instalada no Windows. Se o teste sair em branco ou com símbolos estranhos, troque o modo.</div>
     </div></div>`;
 }
+// cópia do cardápio para quando o computador do caixa estiver desligado (Cloudflare Worker)
+function htmlEspelho(d) {
+  const tag = d.estado === "ok" ? `<span class="tag ok">Cópia enviada${d.ultimo_envio ? " · " + esc(d.ultimo_envio.slice(11, 16)) : ""}</span>`
+    : d.estado === "erro" ? `<span class="tag ruim">${esc(d.erro)}</span>` : `<span class="tag alerta">Desligada</span>`;
+  return `<div class="card"><div class="card-cab"><h3>🌐 Cardápio no ar com o caixa desligado</h3><div class="dir">${tag}</div></div>
+    <div class="card-corpo pilha" style="gap:10px">
+      <div class="muted small">Guarda uma cópia do cardápio na Cloudflare. Se este computador estiver desligado, os clientes veem o cardápio (sem poder pedir) em vez de uma página de erro. A equipe continua precisando do caixa ligado. Passo a passo em <b>cloudflare/COMO_FAZER.txt</b>.</div>
+      <div class="grid2">
+        <label class="campo">Endereço do site<input class="inp" id="e-url" value="${esc(d.url)}" placeholder="https://reidatilapia.com.br"></label>
+        <label class="campo">Chave do Worker<input class="inp" id="e-chave" type="password" placeholder="${d.tem_chave ? "•••••• (já salva)" : "cole a chave"}"></label>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-pri" onclick="salvarEspelho(this, false)">Salvar e enviar agora</button>
+        ${d.url ? `<button class="btn btn-escuro" onclick="salvarEspelho(this, true)">Desligar</button>` : ""}
+      </div>
+    </div></div>`;
+}
+function salvarEspelho(btn, desligar) {
+  executar(btn, async () => {
+    await api("PUT", "/api/espelho", { url: $("#e-url").value, chave: $("#e-chave").value, desligar });
+    if (!desligar && $("#e-url").value) {
+      try { await api("POST", "/api/espelho/enviar"); toast("Cópia do cardápio enviada ✓"); } catch (e) { toast(e.message, true); }
+    } else toast("Salvo ✓");
+    await VIEWS.sistema();
+  });
+}
 function salvarImpressora(btn, testar) {
   executar(btn, async () => {
     await api("PUT", "/api/impressora", { nome: $("#i-nome").value, modo: $("#i-modo").value, colunas: $("#i-colunas").value, vias: $("#i-vias").value, auto: $("#i-auto").checked });
@@ -2101,6 +2127,7 @@ function ligarInternetEquipe(btn) {
 
 VIEWS.sistema = async () => {
   const imp = window.REI_WEB ? null : await api("GET", "/api/impressora");
+  const esp = window.REI_WEB ? null : await api("GET", "/api/espelho");
   const loja = window.REI_WEB ? null : await api("GET", "/api/loja");
   clearInterval(S.timer);
   if (loja && ["conectando", "baixando"].includes(loja.tunel.estado)) {
@@ -2110,6 +2137,7 @@ VIEWS.sistema = async () => {
   <div class="pilha" style="max-width:760px">
     ${window.REI_WEB ? "" : `<div class="card"><div class="card-cab"><h3>⬆️ Atualização do sistema</h3></div><div class="card-corpo pilha" style="gap:10px" id="atualizacao"><div class="muted">Procurando atualização…</div></div></div>`}
     ${loja ? htmlLinkSite(loja) : ""}
+    ${esp ? htmlEspelho(esp) : ""}
     ${imp ? htmlImpressora(imp) : ""}
     ${window.REI_WEB ? REI_WEB.htmlSistema() : `<div class="card"><div class="card-cab"><h3>Acessar pelo celular</h3></div><div class="card-corpo pilha" style="gap:8px">
       <div>No celular (conectado ao <b>mesmo Wi-Fi</b>), abra o app <b>Rei da Tilápia</b> e informe o endereço:</div>
