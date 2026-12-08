@@ -1,0 +1,60 @@
+CARDÁPIO NO AR MESMO COM O COMPUTADOR DO CAIXA DESLIGADO (Cloudflare, grátis)
+============================================================================
+
+COMO FICA
+  - Caixa LIGADO: tudo igual a hoje (sistema da equipe, cardápio, pedidos).
+  - Caixa DESLIGADO: em vez do erro 1033, o cliente vê o cardápio completo
+    (fotos, preços, descrição) com o aviso de que os pedidos pelo site estão
+    pausados e o botão do WhatsApp para pedir.
+  - A tela de login da equipe leva ao cardápio. A equipe só entra com o caixa ligado.
+  - Pedido novo, acompanhar pedido e QR Code da mesa só funcionam com o caixa ligado.
+  - O que aparece é a cópia da última vez em que o caixa esteve ligado: preço ou prato
+    alterado com o caixa desligado só atualiza quando ele ligar (a cópia é renovada
+    sozinha a cada 5 minutos). Vídeos e fotos acima de 4 MB não vão para a cópia.
+
+O QUE PRECISA: a conta da Cloudflare onde o domínio já está. Não custa nada
+(plano Free: 100 mil acessos por dia e 1.000 gravações por dia, mais que suficiente).
+
+PASSO 1 - criar o Worker
+   1. dash.cloudflare.com > Workers & Pages (Computação) > Create (Criar) > Worker.
+   2. Nome: cardapio-espelho  > Deploy.
+   3. Clique em "Edit code" (Editar código), apague tudo e cole o conteúdo do arquivo
+      cloudflare/worker.js (deste projeto). Clique em Deploy.
+
+PASSO 2 - criar o armazenamento da cópia (KV)
+   1. No menu: Storage & Databases (Armazenamento) > KV > Create namespace.
+      Nome: espelho.
+   2. Volte ao Worker cardapio-espelho > Settings (Configurações) > Bindings (Vínculos)
+      > Add (Adicionar) > KV namespace:
+         Variable name:  ESPELHO   (tudo em maiúsculas)
+         KV namespace:   espelho
+      Salve/Deploy.
+
+PASSO 3 - criar a chave
+   1. Invente uma chave longa (ex.: 30 letras e números misturados) e guarde.
+   2. Worker > Settings > Variables and Secrets > Add:
+         Type: Secret      Name: CHAVE      Value: a chave que você inventou
+      Salve/Deploy.
+
+PASSO 4 - colocar o Worker na frente do site
+   1. Worker > Settings > Domains & Routes > Add > Route:
+         Zone:   reidatilapia.com.br
+         Route:  reidatilapia.com.br/*
+         Failure mode: Fail open
+      Salve.
+
+PASSO 5 - ligar no sistema (computador do caixa, como administrador)
+   1. Sistema e backup > "Cardápio no ar com o caixa desligado".
+   2. Endereço do site: https://reidatilapia.com.br
+      Chave do Worker: a chave do Passo 3.
+   3. Clique em "Salvar e enviar agora". Deve aparecer "Cópia enviada".
+
+PASSO 6 - testar
+   1. No caixa: ícone do Rei da Tilápia ao lado do relógio > Sair.
+   2. No celular (sem o Wi-Fi), abra https://reidatilapia.com.br/cardapio:
+      deve aparecer o cardápio com "Pedidos fechados". Abra de novo o programa.
+   Se aparecer erro 1033 em vez do cardápio, confira os passos 2 a 4 (o nome ESPELHO e
+   a rota) e se a etiqueta no sistema está como "Cópia enviada".
+
+SE MUDAR A CHAVE: troque no Passo 3 e no Passo 5.
+A CHAVE é uma senha: não envie por mensagem nem guarde no GitHub.

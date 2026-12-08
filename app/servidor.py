@@ -114,6 +114,9 @@ CONFIG_PADRAO = {
     "imp_auto": "1",
     "imp_colunas": "48",
     "imp_vias": "1",
+    # cópia do cardápio que aparece quando o caixa está desligado (Cloudflare Worker)
+    "espelho_url": "",
+    "espelho_chave": "",
 }
 CONFIG_PUBLICA = ["nome", "loja_aberta", "aceita_mesa", "aceita_retirada", "aceita_delivery", "taxa_entrega",
                   "pedido_minimo", "tempo_preparo", "whatsapp", "endereco", "horario", "aviso", "qtd_mesas"]
@@ -2220,14 +2223,13 @@ def rotulo_status(status, tipo):
     return ROTULO_STATUS.get(status, status)
 
 
-@rota("GET", "/api/publico/cardapio")
-def api_cardapio(ctx):
-    c = cfg(ctx.con)
-    res = reservados(ctx.con)
-    prods = ctx.con.execute(
+def montar_cardapio(con):
+    c = cfg(con)
+    res = reservados(con)
+    prods = con.execute(
         "SELECT * FROM produtos WHERE ativo=1 AND no_cardapio=1 ORDER BY destaque DESC, nome"
     ).fetchall()
-    mids = midias_por_produto(ctx.con, [p["id"] for p in prods])
+    mids = midias_por_produto(con, [p["id"] for p in prods])
     itens = []
     for p in prods:
         disp = None
@@ -2242,6 +2244,169 @@ def api_cardapio(ctx):
     loja["pix"] = bool(c["pix_chave"])
     return {"loja": loja, "categorias": [x for x in CATEGORIAS if any(i["categoria"] == x for i in itens)],
             "pagamentos": PAGAMENTOS_CLIENTE, "itens": itens}
+
+
+@rota("GET", "/api/publico/cardapio")
+def api_cardapio(ctx):
+    return montar_cardapio(ctx.con)
+
+
+# ---- cópia do cardápio para quando o caixa está desligado (Cloudflare Worker, ver cloudflare/)
+class Espelho:
+    """Enquanto o sistema está ligado, envia ao Worker da Cloudflare uma cópia do cardápio (e dos arquivos que
+    ele usa). Se o caixa desligar, o Worker mostra essa cópia em vez do erro 1033."""
+
+    ARQUIVOS = ["/cardapio.html", "/cardapio.js", "/cardapio.css", "/cardapio.webmanifest", "/logo.jpg",
+                "/favicon.ico", "/icon-64.png", "/icon-192.png", "/icon-512.png"]
+    MAX_MIDIA = 4 * 1024 * 1024  # fotos maiores e vídeos ficam de fora da cópia
+    INTERVALO = 300
+
+    def __init__(self):
+        self.estado = "desligado"   # desligado | ok | erro
+        self.erro = ""
+        self.ultimo_envio = ""
+        self.ultimo_hash = ""
+        self.evento = threading.Event()
+        self.parar_ev = threading.Event()
+        self.thread = None
+
+    def status(self):
+        return {"estado": self.estado, "erro": self.erro, "ultimo_envio": self.ultimo_envio}
+
+    def iniciar(self):
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._laco, daemon=True)
+            self.thread.start()
+
+    def parar(self):
+        self.parar_ev.set()
+        self.evento.set()
+
+    def agora(self):
+        """Envia já (depois de salvar a configuração ou de mudar o cardápio)."""
+        self.ultimo_hash = ""
+        self.evento.set()
+
+    def _laco(self):
+        while not self.parar_ev.is_set():
+            try:
+                self.enviar()
+            except Exception as e:
+                print("Cópia do cardápio:", repr(e))
+            self.evento.wait(self.INTERVALO)
+            self.evento.clear()
+
+    def _chamar(self, base, chave, metodo, caminho, corpo, tipo="application/json", extra=None):
+        req = urllib.request.Request(base + caminho, data=corpo, method=metodo, headers={
+            "X-Chave": chave, "Content-Type": tipo, "User-Agent": "ReiDaTilapia-Caixa/1.0", **(extra or {})})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read().decode("utf-8") or "{}")
+
+    def montar(self):
+        with LOCK:
+            con = conectar()
+            try:
+                c = cfg(con)
+                dados = montar_cardapio(con)
+            finally:
+                con.close()
+        aviso = ("O sistema está fora do ar no momento, então os pedidos pelo site estão pausados. "
+                 "Você pode ver o cardápio" + (" e pedir pelo WhatsApp." if c["whatsapp"] else "."))
+        dados["loja"]["loja_aberta"] = "0"
+        dados["loja"]["aviso"] = aviso
+        arquivos = {}
+        for it in dados["itens"]:
+            boas = []
+            for m in it["midias"]:
+                nome = os.path.basename(m["url"])
+                caminho = os.path.join(MIDIAS, nome)
+                if m["tipo"] == "foto" and os.path.isfile(caminho) and os.path.getsize(caminho) <= self.MAX_MIDIA:
+                    boas.append(m)
+                    arquivos["/midia/" + nome] = caminho
+            it["midias"] = boas
+        for a in self.ARQUIVOS:
+            caminho = os.path.join(STATIC, a.lstrip("/"))
+            if os.path.isfile(caminho):
+                arquivos[a] = caminho
+        return dados, arquivos
+
+    @staticmethod
+    def _sha(caminho):
+        h = hashlib.sha1()
+        with open(caminho, "rb") as f:
+            for bloco in iter(lambda: f.read(65536), b""):
+                h.update(bloco)
+        return h.hexdigest()
+
+    def enviar(self):
+        con = conectar()
+        try:
+            base = cfg(con, "espelho_url").strip().rstrip("/")
+            chave = cfg(con, "espelho_chave").strip()
+        finally:
+            con.close()
+        if not base or not chave:
+            self.estado, self.erro = "desligado", ""
+            return
+        dados, arquivos = self.montar()
+        corpo = json.dumps(dados, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        h = hashlib.sha1(corpo).hexdigest()
+        if h == self.ultimo_hash:
+            return
+        try:
+            shas = {k: self._sha(v) for k, v in arquivos.items()}
+            falta = self._chamar(base + "/__espelho", chave, "POST", "/falta",
+                                 json.dumps({"arquivos": shas}).encode("utf-8")).get("faltam", [])
+            for k in falta:
+                if k not in arquivos:
+                    continue
+                with open(arquivos[k], "rb") as f:
+                    self._chamar(base + "/__espelho", chave, "PUT", "/f" + k, f.read(),
+                                 tipo=mimetypes.guess_type(arquivos[k])[0] or "application/octet-stream",
+                                 extra={"X-Sha": shas[k]})
+            self._chamar(base + "/__espelho", chave, "POST", "/cardapio", corpo)
+            self.ultimo_hash = h
+            self.estado, self.erro, self.ultimo_envio = "ok", "", agora()
+        except urllib.error.HTTPError as e:
+            self.estado = "erro"
+            self.erro = ("Chave incorreta." if e.code == 401 else
+                         "Endereço incorreto (o Worker não respondeu)." if e.code in (404, 530) else f"Erro {e.code}.")
+        except Exception as e:
+            self.estado, self.erro = "erro", "Sem conexão com a Cloudflare: " + e.__class__.__name__
+
+
+ESPELHO = Espelho()
+
+
+@rota("GET", "/api/espelho", "admin")
+def api_espelho(ctx):
+    c = cfg(ctx.con)
+    return {"url": c["espelho_url"], "tem_chave": bool(c["espelho_chave"]), **ESPELHO.status()}
+
+
+@rota("PUT", "/api/espelho", "admin")
+def api_espelho_salvar(ctx):
+    b = ctx.body
+    url = texto(b.get("url"), "", obrigatorio=False, maximo=200).rstrip("/")
+    exigir(not url or url.startswith("https://"), "O endereço precisa começar com https://")
+    ctx.con.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES ('espelho_url', ?)", (url,))
+    if b.get("chave"):
+        ctx.con.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES ('espelho_chave', ?)",
+                        (texto(b["chave"], "", obrigatorio=False, maximo=100),))
+    if b.get("desligar"):
+        ctx.con.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES ('espelho_url', '')")
+    ctx.con.commit()
+    ESPELHO.agora()
+    return {"ok": True}
+
+
+@rota("POST", "/api/espelho/enviar", "admin", trava=False)
+def api_espelho_enviar(ctx):
+    ESPELHO.ultimo_hash = ""
+    ESPELHO.enviar()
+    exigir(ESPELHO.estado != "erro", ESPELHO.erro or "Não foi possível enviar.")
+    exigir(ESPELHO.estado == "ok", "Preencha o endereço e a chave primeiro.")
+    return {"ok": True, "ultimo_envio": ESPELHO.ultimo_envio}
 
 
 def telefone_valido(t):
@@ -2599,6 +2764,7 @@ def api_pedido_item(ctx, id, item):
 def api_loja(ctx):
     c = cfg(ctx.con)
     c["tunel_token"] = "••••••" if c["tunel_token"] else ""
+    c["espelho_chave"] = "••••••" if c["espelho_chave"] else ""
     return {"config": c, "tunel": TUNEL.status(), "ip_local": ip_local(), "porta": PORTA,
             "cloudflared_instalado": bool(TUNEL.executavel())}
 
@@ -4066,6 +4232,7 @@ def iniciar_servidor():
     if c["tunel_modo"] in ("temporario", "fixo"):
         TUNEL.configurar(c["tunel_modo"], c["tunel_token"], c["url_publica"])
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
+    ESPELHO.iniciar()
     PARAR_BACKUP.clear()
     threading.Thread(target=_backup_periodico, daemon=True).start()
     ip = ip_local()
@@ -4093,6 +4260,7 @@ def encerrar_servidor(srv):
     with LOCK:
         backup_automatico(atualizar=True)
     TUNEL.parar()
+    ESPELHO.parar()
     if MONITOR:
         MONITOR.parar_tudo()
 
