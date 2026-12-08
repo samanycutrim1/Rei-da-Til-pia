@@ -1608,7 +1608,7 @@ def folha_venda(con, venda_id, colunas, valores=True):
     exigir(v, "Venda não encontrada.", 404)
     mesa = (v["mesa"] or "").strip()
     conta = con.execute("SELECT cliente FROM contas WHERE id=?", (v["conta_id"],)).fetchone()
-    d = {"loja": cfg(con, "nome"), "numero": f"Venda nº {v['id']}", "data_hora": _data_br(v["data_hora"]),
+    d = {"loja": cfg(con, "nome"), "numero": "", "data_hora": _data_br(v["data_hora"]),
          "atendente": v["vendedor"], "destaque": f"Mesa {mesa}" if mesa.isdigit() else mesa,
          "setor": SETORES_PEDIDO.get(v["setor"], ""), "cliente": conta["cliente"] if conta else "",
          "itens": itens_com_setor(con, "venda_itens", "venda_id", venda_id),
@@ -1640,7 +1640,7 @@ def folha_conta(con, conta_id, colunas):
     return IMP.montar_comanda({
         "pago": pago,
         "loja": cfg(con, "nome"), "titulo": "CONTA", "destaque": rotulo_mesa(c["mesa"]), "cliente": c["cliente"],
-        "numero": f"Conta nº {c['id']}", "data_hora": _data_br(fim),
+        "numero": "", "data_hora": _data_br(fim),
         "observacao": f"Mesa aberta às {c['aberta_em'][11:16]} ({minutos_entre(c['aberta_em'], fim)} min)",
         "itens": itens, "desconto": sum(v["desconto"] for v in vendas),
         "taxa": sum(v["taxa_entrega"] for v in vendas), "total": sum(v["total"] for v in vendas),
