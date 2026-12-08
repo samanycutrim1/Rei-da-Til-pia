@@ -383,6 +383,13 @@ class Aplicativo:
         if not sem_interface:
             SV.APP["encerrar"] = self.encerrar  # usado pela atualização
         print("servidor ligado:", self.info)
+        try:  # Bematech MP-4200 TH como impressora padrão do Windows
+            import impressora as IMP
+            nome = IMP.detectar(IMP.listar())
+            if nome:
+                print("impressora padrão:", nome, IMP.definir_padrao(nome))
+        except Exception as e:
+            print("impressora padrão:", repr(e))
         if sem_interface:
             try:
                 while not self.parar.wait(3600):

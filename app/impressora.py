@@ -95,7 +95,10 @@ def montar_comanda(d, colunas=48):
         f.centro(d["destaque"].upper(), "grande")
     if d.get("aviso"):
         f.centro(f"*** {d['aviso']} ***", "negrito")
-    f.par(d.get("numero", ""), d.get("data_hora", ""))
+    if d.get("numero"):
+        f.par(d["numero"], d.get("data_hora", ""))
+    else:
+        f.centro(d.get("data_hora", ""))
     for rotulo, chave in (("Atendente", "atendente"), ("Cliente", "cliente"), ("Telefone", "telefone"),
                           ("Endereço", "endereco"), ("Referência", "referencia")):
         if d.get(chave):
@@ -150,7 +153,8 @@ def montar_comanda(d, colunas=48):
     if d.get("brinde_motivo"):
         f.texto(f"Brinde: {d['brinde_motivo']}")
     f.traco()
-    f.centro("Obrigado pela preferência!")
+    f.centro("Foi um prazer receber você!")
+    f.centro("Volte sempre e conte com a gente.")
     f.centro("NÃO É DOCUMENTO FISCAL")
     return f.linhas
 
@@ -244,6 +248,14 @@ def listar():
         return []
     itens = ctypes.cast(buf, ctypes.POINTER(INFO4))
     return sorted(itens[i].nome for i in range(qtd.value))
+
+
+def definir_padrao(nome):
+    """Deixa a impressora como padrão do Windows (usada pelo navegador ao imprimir)."""
+    if not DISPONIVEL or not nome:
+        return False
+    import ctypes
+    return bool(ctypes.WinDLL("winspool.drv").SetDefaultPrinterW(ctypes.c_wchar_p(nome)))
 
 
 def detectar(nomes):

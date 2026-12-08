@@ -620,16 +620,25 @@ function avisoImpressao(r) {
   else toast(r.erro, true);
 }
 
+const MSG_CUPOM = "Foi um prazer receber você! Volte sempre e conte com a gente. 🐟";
+function cupomTopo(dataHora) {
+  return `<img class="cp-logo" src="${location.origin}/logo.jpg" alt="">
+    <div class="cp-nome">REI DA TILÁPIA</div><div class="cp-sub">Bar e Gastronomia</div>
+    <div class="cp-data">${esc(dataHora || new Date().toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }))}</div>
+    <div>--------------------------------</div>`;
+}
+function cupomFim() {
+  return `<div>--------------------------------</div><div class="cp-fim">${MSG_CUPOM}<br>Não é documento fiscal</div>`;
+}
+
 function imprimirComanda(v) {
   if (S.config.impressora) return imprimirNoCaixa("venda", v.id);
   const comValores = isAdmin() || isCaixa() || (v.conta && vePrecos());
   let el = $("#impressao");
   if (!el) { el = document.createElement("div"); el.id = "impressao"; document.body.appendChild(el); }
   el.innerHTML = `
-    <h4>REI DA TILÁPIA</h4><div style="text-align:center">Bar e Gastronomia</div>
-    <div>--------------------------------</div>
+    ${cupomTopo(v.data_hora)}
     ${SETORES[v.setor] ? `<h4>*** ${SETORES[v.setor].nome.toUpperCase()} ***</h4>` : ""}
-    <div>Venda nº ${v.id} · ${esc(v.data_hora)}</div>
     ${v.mesa ? `<div>Mesa/Cliente: ${esc(v.mesa)}${v.cliente ? ` · ${esc(v.cliente)}` : ""}</div>` : ""}
     <div>Atendente: ${esc(v.vendedor || "")}</div>
     <div>--------------------------------</div>
@@ -639,7 +648,7 @@ function imprimirComanda(v) {
     ${v.desconto ? `<div>Desconto: ${R(v.desconto)}</div>` : ""}
     ${comValores ? `<div><b>TOTAL: ${R(v.total)}</b></div>` : ""}
     ${v.pagamento === "Brinde" ? "" : `<div>Pagamento: ${esc(v.pagamento)}</div>`}
-    <div style="text-align:center;margin-top:8px">Obrigado pela preferência!</div>`;
+    ${cupomFim()}`;
   if (window.AndroidApp && AndroidApp.imprimir) AndroidApp.imprimir(); else window.print();
 }
 
@@ -913,7 +922,7 @@ function imprimirConta(id) {
   const c = window._conta;
   const itens = itensJuntos(c);
   const antes = c.status === "aberta" && c.pago ? `Pago antecipado ${R(c.pago)} · ${saldoTxt(c.falta)}` : "";
-  imprimirComanda({ conta: true, id: `${c.conta_id} (conta)`, total: c.total, mesa: c.rotulo, cliente: c.cliente, pagamento: c.pagamento || antes || "A pagar", itens, data_hora: new Date().toLocaleString("pt-BR") });
+  imprimirComanda({ conta: true, id: c.conta_id, total: c.total, mesa: c.rotulo, cliente: c.cliente, pagamento: c.pagamento || antes || "A pagar", itens, data_hora: new Date().toLocaleString("pt-BR") });
 }
 
 function botoesPagamento() {
