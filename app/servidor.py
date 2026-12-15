@@ -69,6 +69,7 @@ VIDEO_MAX = 80 * 1024 * 1024
 MIDIAS_POR_PRODUTO = 10
 
 CONFIG_PADRAO = {
+    "custo_oleo": "0",  # centavos de óleo gastos por item frito
     "nome": "Rei da Tilápia - Bar e Gastronomia",
     "loja_aberta": "1",
     "aceita_mesa": "1",
@@ -431,6 +432,10 @@ def iniciar_banco():
         copia_pre_migracao(con, "antes_da_versao_3.6.db")
     # a cobrança é um "funcionario" com outra função (assim a tabela antiga não precisa ser recriada)
     adicionar_coluna(con, "usuarios", "funcao", "TEXT NOT NULL DEFAULT 'pedidos'")
+    # dados cadastrais do funcionário e custo do óleo por item
+    for col in ("telefone", "endereco", "pix", "conta_bancaria"):
+        adicionar_coluna(con, "usuarios", col, "TEXT NOT NULL DEFAULT ''")
+    adicionar_coluna(con, "produtos", "usa_oleo", "INTEGER NOT NULL DEFAULT 0")
     adicionar_coluna(con, "contas", "cliente", "TEXT NOT NULL DEFAULT ''")
     adicionar_coluna(con, "vendas", "setor", "TEXT NOT NULL DEFAULT ''")  # '' = misto
     adicionar_coluna(con, "pedidos", "setor", "TEXT NOT NULL DEFAULT ''")
@@ -852,9 +857,18 @@ def api_minha_senha(ctx):
 
 
 # ---- usuários (admin)
+CAMPOS_FUNC = {"telefone": 30, "endereco": 200, "pix": 100, "conta_bancaria": 200}
+
+
+def dados_funcionario(b, atual=None):
+    """Telefone, endereço, Pix e conta bancária (todos opcionais)."""
+    return {k: texto(b.get(k, atual[k] if atual else ""), "", obrigatorio=False, maximo=m) for k, m in CAMPOS_FUNC.items()}
+
+
 @rota("GET", "/api/usuarios", "admin")
 def api_usuarios(ctx):
-    return [usuario_publico(u) for u in ctx.con.execute("SELECT * FROM usuarios ORDER BY ativo DESC, nome")]
+    return [{**usuario_publico(u), **{k: u[k] or "" for k in CAMPOS_FUNC}}
+            for u in ctx.con.execute("SELECT * FROM usuarios ORDER BY ativo DESC, nome")]
 
 
 @rota("POST", "/api/usuarios", "admin")
@@ -869,9 +883,12 @@ def api_usuario_criar(ctx):
     exigir(perfil in PERFIS, "Perfil inválido.")
     existe = ctx.con.execute("SELECT 1 FROM usuarios WHERE login=?", (login,)).fetchone()
     exigir(not existe, "Já existe um usuário com esse login.")
+    f = dados_funcionario(b)
     ctx.con.execute(
-        "INSERT INTO usuarios (nome, login, senha, perfil, funcao, trocar_senha, criado_em) VALUES (?,?,?,?,?,?,?)",
-        (nome, login, hash_senha(senha), *perfil_no_banco(perfil), 1 if b.get("trocar_senha", True) else 0, agora()),
+        "INSERT INTO usuarios (nome, login, senha, perfil, funcao, trocar_senha, criado_em, telefone, endereco, pix, conta_bancaria)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (nome, login, hash_senha(senha), *perfil_no_banco(perfil), 1 if b.get("trocar_senha", True) else 0, agora(),
+         f["telefone"], f["endereco"], f["pix"], f["conta_bancaria"]),
     )
     ctx.con.commit()
     return {"ok": True}
@@ -894,8 +911,9 @@ def api_usuario_editar(ctx, id):
             "SELECT COUNT(*) FROM usuarios WHERE perfil='admin' AND ativo=1 AND id<>?", (id,)
         ).fetchone()[0]
         exigir(outros > 0, "É preciso manter pelo menos um administrador ativo.")
-    ctx.con.execute("UPDATE usuarios SET nome=?, perfil=?, funcao=?, ativo=? WHERE id=?",
-                    (nome, *perfil_no_banco(perfil), ativo, id))
+    f = dados_funcionario(b, u)
+    ctx.con.execute("UPDATE usuarios SET nome=?, perfil=?, funcao=?, ativo=?, telefone=?, endereco=?, pix=?, conta_bancaria=? WHERE id=?",
+                    (nome, *perfil_no_banco(perfil), ativo, f["telefone"], f["endereco"], f["pix"], f["conta_bancaria"], id))
     if b.get("nova_senha"):
         exigir(len(b["nova_senha"]) >= 6, "A senha precisa ter pelo menos 6 caracteres.")
         ctx.con.execute("UPDATE usuarios SET senha=?, trocar_senha=1 WHERE id=?", (hash_senha(b["nova_senha"]), id))
@@ -947,6 +965,7 @@ def api_produtos(ctx):
         )
     }
     res = reservados(ctx.con)
+    oleo = inteiro(cfg(ctx.con, "custo_oleo") or 0, "custo do óleo", 0)
     prods = ctx.con.execute(sql).fetchall()
     mids = midias_por_produto(ctx.con, [p["id"] for p in prods])
     out = []
@@ -956,11 +975,31 @@ def api_produtos(ctx):
         d["reservado"] = res.get(p["id"], 0)
         d["midias"] = mids.get(p["id"], [])
         d["setor_pedido"] = setor_do_pedido(p)
+        d["custo_oleo"] = oleo if p["usa_oleo"] else 0
         if not ctx.admin:
             d = sem_valores(d)
             d.pop("vendidos_hoje", None)
         out.append(d)
     return out
+
+
+def custo_do_item(con, p):
+    """Custo de uma unidade vendida: custo do produto + o óleo gasto, se ele for frito."""
+    if not p["usa_oleo"]:
+        return p["custo"]
+    try:
+        return p["custo"] + max(0, int(cfg(con, "custo_oleo") or 0))
+    except ValueError:
+        return p["custo"]
+
+
+@rota("PUT", "/api/oleo", "admin")
+def api_oleo(ctx):
+    """Valor de óleo gasto em cada item frito (soma ao custo na venda, automaticamente)."""
+    v = inteiro(ctx.body.get("custo_oleo"), "custo do óleo", 0, 100000)
+    ctx.con.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES ('custo_oleo', ?)", (str(v),))
+    ctx.con.commit()
+    return {"ok": True}
 
 
 def dados_produto(b, atual=None):
@@ -979,6 +1018,7 @@ def dados_produto(b, atual=None):
         "descricao": texto(b.get("descricao", atual.get("descricao", "")), "", obrigatorio=False, maximo=500),
         "no_cardapio": 1 if b.get("no_cardapio", atual.get("no_cardapio", 1)) else 0,
         "destaque": 1 if b.get("destaque", atual.get("destaque", 0)) else 0,
+        "usa_oleo": 1 if b.get("usa_oleo", atual.get("usa_oleo", 0)) else 0,
         "setor": setor_produto(b.get("setor", atual.get("setor")), cat),
     }
 
@@ -1197,10 +1237,10 @@ def criar_pedido_equipe(con, venda_id):
 # Cada pedido continua sendo uma venda. Enquanto a conta da mesa está aberta, a venda fica com o
 # pagamento "Conta aberta"; o administrador escolhe a forma de pagamento ao fechar a mesa.
 CAMPOS_VALOR = ("total", "subtotal", "desconto", "taxa_entrega", "troco_para", "preco", "preco_unit",
-                "preco_tabela", "custo", "custo_unit", "valor_retirado", "valor", "pago", "falta", "pagamentos")
+                "preco_tabela", "custo", "custo_oleo", "custo_unit", "valor_retirado", "valor", "pago", "falta", "pagamentos")
 
 
-CAMPOS_CUSTO = ("custo", "custo_unit", "valor_retirado")  # a cobrança vê o preço, não o custo
+CAMPOS_CUSTO = ("custo", "custo_oleo", "custo_unit", "valor_retirado")  # a cobrança vê o preço, não o custo
 
 
 def sem_valores(obj, campos=CAMPOS_VALOR):
@@ -1832,12 +1872,12 @@ def criar_venda(con, usuario_id, linhas_venda, pagamento, mesa="", obs="", desco
         con.execute(
             """INSERT INTO venda_itens (venda_id, produto_id, nome, categoria, quantidade, preco_unit, custo_unit,
                brinde, preco_tabela) VALUES (?,?,?,?,?,?,?,?,?)""",
-            (vid, p["id"], p["nome"], p["categoria"], qtd, 0 if brinde else preco, p["custo"],
+            (vid, p["id"], p["nome"], p["categoria"], qtd, 0 if brinde else preco, custo_do_item(con, p),
              1 if brinde else 0, preco),
         )
         if p["controla_estoque"]:
             con.execute("UPDATE produtos SET estoque=estoque-? WHERE id=?", (qtd, p["id"]))
-            registrar_mov(con, p["id"], "venda", -qtd, p["custo"],
+            registrar_mov(con, p["id"], "venda", -qtd, custo_do_item(con, p),
                           f"{'Brinde' if brinde else 'Venda'} nº {vid}", usuario_id, ts)
     return vid, total - desconto + taxa
 

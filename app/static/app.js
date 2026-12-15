@@ -1298,7 +1298,7 @@ VIEWS.vendas = async () => {
 // --------------------------------------------------------- admin: produtos
 VIEWS.produtos = async () => {
   const prods = await api("GET", "/api/produtos?todos=1");
-  $("#topo-dir").innerHTML = `<button class="btn btn-escuro" onclick="modalSetores()">🍳🍺 Cozinha ou bar</button><button class="btn" onclick="modalMovimentos()">Histórico do estoque</button><button class="btn btn-pri" onclick="modalProduto()">+ Novo produto</button>`;
+  $("#topo-dir").innerHTML = `<button class="btn btn-escuro" onclick="modalSetores()">🍳🍺 Cozinha ou bar</button><button class="btn" onclick="modalOleo()">🛢️ Óleo</button><button class="btn" onclick="modalMovimentos()">Histórico do estoque</button><button class="btn btn-pri" onclick="modalProduto()">+ Novo produto</button>`;
   window._prods = prods;
   const ativos = prods.filter((p) => p.ativo);
   const valorEstoque = ativos.filter((p) => p.controla_estoque && p.estoque > 0).reduce((s, p) => s + p.estoque * p.custo, 0);
@@ -1312,17 +1312,19 @@ VIEWS.produtos = async () => {
       <div class="card kpi"><div class="rot">Valor em estoque (custo)</div><div class="val">${R(valorEstoque)}</div></div>
       <div class="card kpi"><div class="rot">No cardápio sem foto</div><div class="val ${semFoto ? "neg" : ""}">${N(semFoto)}</div><div class="sub">Clique em Editar para adicionar</div></div>
     </div>
+    <input class="inp" id="busca-prod" type="search" placeholder="🔍 Buscar item no estoque (nome ou categoria)" oninput="filtrarProdutos(this.value)" value="${esc(S.buscaProd || "")}">
     <div class="card"><div class="tabela-wrap"><table>
       <thead><tr><th></th><th>Produto</th><th class="esc-movel">Categoria</th><th class="num">Preço</th><th class="num esc-movel">Custo</th><th class="num esc-movel">Margem</th><th class="num esc-movel">Vendido hoje</th><th class="num">Estoque</th><th></th></tr></thead>
       <tbody>${prods.map((p) => {
-        const margem = p.preco ? Math.round(((p.preco - p.custo) / p.preco) * 100) : 0;
+        const custoTot = p.custo + (p.custo_oleo || 0);
+        const margem = p.preco ? Math.round(((p.preco - custoTot) / p.preco) * 100) : 0;
         const est = !p.controla_estoque ? '<span class="muted">não controla</span>' : p.estoque <= 0 ? `<span class="tag ruim">${N(p.estoque)}</span>` : p.estoque <= p.estoque_minimo ? `<span class="tag alerta">${N(p.estoque)}</span>` : `<b>${N(p.estoque)}</b>`;
-        return `<tr class="${p.ativo ? "" : "inativo"}">
+        return `<tr class="${p.ativo ? "" : "inativo"}" data-busca="${esc(semAcento(p.nome + " " + p.categoria))}" ${buscaOculta(p) ? 'style="display:none"' : ""}>
           <td style="width:56px">${miniatura(p)}</td>
           <td><b>${esc(p.nome)}</b>${p.ativo ? "" : ' <span class="tag">inativo</span>'}${p.destaque ? ' <span class="tag alerta">destaque</span>' : ""}
             <div class="muted small">${tagSetor(p.setor_pedido)} ${p.no_cardapio ? `No cardápio · ${p.midias.length} foto(s)/vídeo(s)` : "Fora do cardápio online"}${p.controla_estoque ? ` · mínimo ${N(p.estoque_minimo)}` : ""}${p.reservado ? ` · <b>${p.reservado} reservado(s) em pedidos</b>` : ""}</div></td>
           <td class="esc-movel"><span class="tag">${esc(p.categoria)}</span></td>
-          <td class="num">${R(p.preco)}</td><td class="num esc-movel">${R(p.custo)}</td>
+          <td class="num">${R(p.preco)}</td><td class="num esc-movel">${R(custoTot)}${p.custo_oleo ? `<div class="muted small">com óleo ${R(p.custo_oleo)}</div>` : ""}</td>
           <td class="num esc-movel ${margem < 0 ? "neg" : ""}">${margem}%</td>
           <td class="num esc-movel">${N(p.vendidos_hoje)}</td>
           <td class="num">${est}</td>
@@ -1334,6 +1336,31 @@ VIEWS.produtos = async () => {
     </table></div></div>
   </div>`;
 };
+
+const buscaOculta = (p) => !!S.buscaProd && !semAcento(p.nome + " " + p.categoria).includes(semAcento(S.buscaProd));
+function filtrarProdutos(q) {
+  S.buscaProd = q;
+  const t = semAcento(q);
+  document.querySelectorAll("tr[data-busca]").forEach((tr) => { tr.style.display = !t || tr.dataset.busca.includes(t) ? "" : "none"; });
+}
+function modalOleo() {
+  const atual = (window._prods.find((p) => p.custo_oleo) || {}).custo_oleo || 0;
+  abrirModal("Óleo gasto por item", `
+    <div class="aviso">Informe quanto de óleo é gasto em <b>cada unidade</b> dos itens marcados como "usa óleo" (fritos). Esse valor entra sozinho no custo de cada venda desses itens.</div>
+    <label class="campo">Valor do óleo por item (R$)<input class="inp" id="o-valor" inputmode="decimal" value="${centParaTexto(atual)}"></label>
+    <div class="muted small">Marque "Usa óleo" ao editar cada produto frito. Para tirar o óleo de todos, deixe 0,00.</div>`,
+    `<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn btn-pri" onclick="salvarOleo(this)">Salvar</button>`);
+}
+function salvarOleo(btn) {
+  executar(btn, async () => {
+    const v = parseMoeda($("#o-valor").value);
+    if (isNaN(v) || v < 0) throw new Error("Valor inválido. Use o formato 0,50.");
+    await api("PUT", "/api/oleo", { custo_oleo: v });
+    fecharModal();
+    toast("Valor do óleo salvo!");
+    render();
+  });
+}
 
 function miniatura(p) {
   const m = p.midias && p.midias[0];
@@ -1362,6 +1389,7 @@ function modalProduto(id) {
       ${[["cozinha", "🍳 Cozinha"], ["bar", "🍺 Bar"], ["nenhum", "Pela categoria, sem conferência por câmera"]].map(([k, t]) => `<option value="${k}" ${(p.setor || (p.categoria === "Bebidas" ? "bar" : "cozinha")) === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
     <label class="check"><input type="checkbox" id="p-controla" ${p.controla_estoque ? "checked" : ""}> Controlar estoque deste produto</label>
     <div class="muted small" style="margin-top:-6px">Desmarque para itens feitos na hora sem contagem (ex.: pratos do dia).</div>
+    <label class="check"><input type="checkbox" id="p-oleo" ${p.usa_oleo ? "checked" : ""}> Usa óleo (frito) — soma o óleo gasto ao custo automaticamente</label>
     <label class="check"><input type="checkbox" id="p-cardapio" ${p.no_cardapio ? "checked" : ""}> Mostrar no cardápio online dos clientes</label>
     <label class="check"><input type="checkbox" id="p-destaque" ${p.destaque ? "checked" : ""}> Destaque da casa (aparece no topo do cardápio)</label>
     ${id ? `<label class="check"><input type="checkbox" id="p-ativo" ${p.ativo ? "checked" : ""}> Produto ativo (desmarque para esconder de todas as telas)</label>` : ""}
@@ -1500,7 +1528,7 @@ function salvarProduto(btn, id) {
     const dados = {
       nome: $("#p-nome").value, categoria: $("#p-cat").value, preco, custo, descricao: $("#p-desc").value,
       estoque_minimo: Number($("#p-min").value || 0), controla_estoque: $("#p-controla").checked,
-      no_cardapio: $("#p-cardapio").checked, destaque: $("#p-destaque").checked, setor: $("#p-setor").value,
+      no_cardapio: $("#p-cardapio").checked, destaque: $("#p-destaque").checked, usa_oleo: $("#p-oleo").checked, setor: $("#p-setor").value,
     };
     if (id) {
       dados.ativo = $("#p-ativo").checked;
@@ -1616,7 +1644,6 @@ VIEWS.financeiro = async () => {
           ${r.brindes && r.brindes.quantidade ? `<tr><td class="muted">🎁 Brindes: ${N(r.brindes.quantidade)} un. em ${N(r.brindes.vendas)} pedido(s) · valor de tabela ${R(r.brindes.valor_tabela)} (o custo ${R(r.brindes.custo)} já está no CMV)</td><td class="num muted">${R(r.brindes.custo)}</td></tr>` : ""}
           ${r.a_receber ? `<tr><td class="muted">Incluído no faturamento: ainda a receber (mesas não fechadas)</td><td class="num muted">${R(r.a_receber)}</td></tr>` : ""}
           <tr><td class="muted">Vendas canceladas (não entram no resultado)</td><td class="num muted">${r.canceladas} · ${R(r.valor_cancelado)}</td></tr>
-          <tr><td class="muted">Valor atual do estoque (a custo)</td><td class="num muted">${R(r.valor_estoque)}</td></tr>
         </tbody></table></div>
       </div>
       <div class="duas-col">
@@ -1935,13 +1962,13 @@ VIEWS.usuarios = async () => {
   <div class="pilha">
     <div class="aviso"><b>Atendente</b>: faz pedidos, coloca o nome do cliente, troca de mesa, dá baixa, cancela com justificativa antes da entrega, vê o valor das comandas, recebe (também antecipado) e fecha a mesa.<br><b>Só pedidos</b>: o mesmo atendimento, sem ver valores e sem cobrar.<br><b>Só cobrança</b>: vê as comandas, recebe e fecha a mesa; não faz pedidos.<br>Nenhum deles vê o financeiro. <b>Administradores</b> acessam tudo.</div>
     <div class="card"><div class="tabela-wrap"><table>
-      <thead><tr><th>Nome</th><th>Usuário (login)</th><th>Perfil</th><th>Situação</th><th>Cadastrado em</th><th></th></tr></thead>
+      <thead><tr><th>Nome</th><th>Usuário (login)</th><th>Perfil</th><th>Contato / pagamento</th><th>Situação</th><th></th></tr></thead>
       <tbody>${us.map((u) => `<tr class="${u.ativo ? "" : "inativo"}">
         <td><b>${esc(u.nome)}</b>${u.id === S.usuario.id ? ' <span class="muted small">(você)</span>' : ""}</td>
         <td>${esc(u.login)}</td>
         <td><span class="tag ${u.perfil === "admin" ? "admin" : u.perfil === "caixa" ? "alerta" : ""}">${PERFIS[u.perfil]}</span></td>
+        <td class="small">${[u.telefone && "📞 " + esc(u.telefone), u.pix && "Pix: " + esc(u.pix), u.conta_bancaria && "Conta: " + esc(u.conta_bancaria), u.endereco && esc(u.endereco)].filter(Boolean).join("<br>") || '<span class="muted">—</span>'}</td>
         <td>${u.ativo ? '<span class="tag ok">Ativo</span>' : '<span class="tag ruim">Desativado</span>'}${u.trocar_senha && u.ativo ? ' <span class="tag alerta">senha provisória</span>' : ""}</td>
-        <td class="small">${dataBR(u.criado_em)}</td>
         <td style="text-align:right"><button class="btn btn-sm" onclick="modalUsuario(${u.id})">Editar</button></td>
       </tr>`).join("")}</tbody>
     </table></div></div>
@@ -1959,12 +1986,19 @@ function modalUsuario(id) {
     </div>
     <label class="campo">${id ? "Redefinir senha (deixe em branco para manter)" : "Senha provisória (mín. 6 caracteres)"}<input class="inp" id="u-senha" type="text" autocomplete="off"></label>
     <div class="muted small" style="margin-top:-6px">A pessoa deverá criar a própria senha no primeiro acesso.</div>
+    <div class="grid2">
+      <label class="campo">Telefone<input class="inp" id="u-tel" inputmode="tel" maxlength="30" value="${esc(u.telefone || "")}" placeholder="(00) 00000-0000"></label>
+      <label class="campo">Pix (chave)<input class="inp" id="u-pix" maxlength="100" value="${esc(u.pix || "")}" placeholder="CPF, telefone, e-mail ou chave aleatória"></label>
+    </div>
+    <label class="campo">Conta bancária<input class="inp" id="u-conta" maxlength="200" value="${esc(u.conta_bancaria || "")}" placeholder="Banco, agência e conta"></label>
+    <label class="campo">Endereço<input class="inp" id="u-end" maxlength="200" value="${esc(u.endereco || "")}" placeholder="Rua, número, bairro, cidade"></label>
     ${id ? `<label class="check"><input type="checkbox" id="u-ativo" ${u.ativo ? "checked" : ""}> Usuário ativo (desmarque para bloquear o acesso)</label>` : ""}`,
     `<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn btn-pri" onclick="salvarUsuario(this, ${id || 0})">Salvar</button>`);
 }
 function salvarUsuario(btn, id) {
   executar(btn, async () => {
-    const dados = { nome: $("#u-nome").value, perfil: $("#u-perfil").value };
+    const dados = { nome: $("#u-nome").value, perfil: $("#u-perfil").value, telefone: $("#u-tel").value, pix: $("#u-pix").value,
+      conta_bancaria: $("#u-conta").value, endereco: $("#u-end").value };
     if (id) {
       dados.ativo = $("#u-ativo").checked;
       if ($("#u-senha").value) dados.nova_senha = $("#u-senha").value;
