@@ -1343,21 +1343,29 @@ function filtrarProdutos(q) {
   const t = semAcento(q);
   document.querySelectorAll("tr[data-busca]").forEach((tr) => { tr.style.display = !t || tr.dataset.busca.includes(t) ? "" : "none"; });
 }
-function modalOleo() {
-  const atual = (window._prods.find((p) => p.custo_oleo) || {}).custo_oleo || 0;
-  abrirModal("Óleo gasto por item", `
-    <div class="aviso">Informe quanto de óleo é gasto em <b>cada unidade</b> dos itens marcados como "usa óleo" (fritos). Esse valor entra sozinho no custo de cada venda desses itens.</div>
-    <label class="campo">Valor do óleo por item (R$)<input class="inp" id="o-valor" inputmode="decimal" value="${centParaTexto(atual)}"></label>
-    <div class="muted small">Marque "Usa óleo" ao editar cada produto frito. Para tirar o óleo de todos, deixe 0,00.</div>`,
+async function modalOleo() {
+  const o = await api("GET", "/api/oleo");
+  abrirModal("Óleo de fritura", `
+    <div class="aviso">Informe a compra do óleo. O sistema calcula o preço do litro e, para cada produto com "óleo gasto (ml)" preenchido, soma o óleo ao custo de cada venda.</div>
+    <div class="grid2">
+      <label class="campo">Preço pago (R$)<input class="inp" id="o-preco" inputmode="decimal" value="${centParaTexto(o.preco)}" oninput="calcLitroOleo()"></label>
+      <label class="campo">Litros da compra<input class="inp" id="o-litros" inputmode="decimal" value="${esc(o.litros)}" oninput="calcLitroOleo()"></label>
+    </div>
+    <div id="o-resumo" class="small"></div>`,
     `<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn btn-pri" onclick="salvarOleo(this)">Salvar</button>`);
+  calcLitroOleo();
+}
+function calcLitroOleo() {
+  const preco = parseMoeda($("#o-preco").value), l = parseFloat(String($("#o-litros").value).replace(",", "."));
+  $("#o-resumo").innerHTML = preco >= 0 && l > 0 ? `Litro do óleo: <b>${R(Math.round(preco / l))}</b> · 100 ml custam <b>${R(Math.round(preco / l / 10))}</b>` : "";
 }
 function salvarOleo(btn) {
   executar(btn, async () => {
-    const v = parseMoeda($("#o-valor").value);
-    if (isNaN(v) || v < 0) throw new Error("Valor inválido. Use o formato 0,50.");
-    await api("PUT", "/api/oleo", { custo_oleo: v });
+    const preco = parseMoeda($("#o-preco").value);
+    if (isNaN(preco) || preco < 0) throw new Error("Preço inválido. Use o formato 157,90.");
+    await api("PUT", "/api/oleo", { preco, litros: $("#o-litros").value });
     fecharModal();
-    toast("Valor do óleo salvo!");
+    toast("Óleo salvo!");
     render();
   });
 }
@@ -1389,7 +1397,8 @@ function modalProduto(id) {
       ${[["cozinha", "🍳 Cozinha"], ["bar", "🍺 Bar"], ["nenhum", "Pela categoria, sem conferência por câmera"]].map(([k, t]) => `<option value="${k}" ${(p.setor || (p.categoria === "Bebidas" ? "bar" : "cozinha")) === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
     <label class="check"><input type="checkbox" id="p-controla" ${p.controla_estoque ? "checked" : ""}> Controlar estoque deste produto</label>
     <div class="muted small" style="margin-top:-6px">Desmarque para itens feitos na hora sem contagem (ex.: pratos do dia).</div>
-    <label class="check"><input type="checkbox" id="p-oleo" ${p.usa_oleo ? "checked" : ""}> Usa óleo (frito) — soma o óleo gasto ao custo automaticamente</label>
+    <label class="campo">Óleo gasto por unidade (ml) <span class="muted" style="font-weight:400">— deixe 0 se não é frito; o custo é somado sozinho</span>
+      <input class="inp" id="p-oleo" type="number" min="0" max="5000" value="${p.oleo_ml || 0}"></label>
     <label class="check"><input type="checkbox" id="p-cardapio" ${p.no_cardapio ? "checked" : ""}> Mostrar no cardápio online dos clientes</label>
     <label class="check"><input type="checkbox" id="p-destaque" ${p.destaque ? "checked" : ""}> Destaque da casa (aparece no topo do cardápio)</label>
     ${id ? `<label class="check"><input type="checkbox" id="p-ativo" ${p.ativo ? "checked" : ""}> Produto ativo (desmarque para esconder de todas as telas)</label>` : ""}
@@ -1528,7 +1537,7 @@ function salvarProduto(btn, id) {
     const dados = {
       nome: $("#p-nome").value, categoria: $("#p-cat").value, preco, custo, descricao: $("#p-desc").value,
       estoque_minimo: Number($("#p-min").value || 0), controla_estoque: $("#p-controla").checked,
-      no_cardapio: $("#p-cardapio").checked, destaque: $("#p-destaque").checked, usa_oleo: $("#p-oleo").checked, setor: $("#p-setor").value,
+      no_cardapio: $("#p-cardapio").checked, destaque: $("#p-destaque").checked, oleo_ml: Number($("#p-oleo").value || 0), setor: $("#p-setor").value,
     };
     if (id) {
       dados.ativo = $("#p-ativo").checked;

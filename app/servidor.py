@@ -69,7 +69,8 @@ VIDEO_MAX = 80 * 1024 * 1024
 MIDIAS_POR_PRODUTO = 10
 
 CONFIG_PADRAO = {
-    "custo_oleo": "0",  # centavos de óleo gastos por item frito
+    "oleo_preco": "0",   # centavos pagos na compra do óleo
+    "oleo_litros": "18",  # litros dessa compra (ex.: galão de 18 L)
     "nome": "Rei da Tilápia - Bar e Gastronomia",
     "loja_aberta": "1",
     "aceita_mesa": "1",
@@ -436,6 +437,7 @@ def iniciar_banco():
     for col in ("telefone", "endereco", "pix", "conta_bancaria"):
         adicionar_coluna(con, "usuarios", col, "TEXT NOT NULL DEFAULT ''")
     adicionar_coluna(con, "produtos", "usa_oleo", "INTEGER NOT NULL DEFAULT 0")
+    adicionar_coluna(con, "produtos", "oleo_ml", "INTEGER NOT NULL DEFAULT 0")  # ml de óleo gastos por unidade
     adicionar_coluna(con, "contas", "cliente", "TEXT NOT NULL DEFAULT ''")
     adicionar_coluna(con, "vendas", "setor", "TEXT NOT NULL DEFAULT ''")  # '' = misto
     adicionar_coluna(con, "pedidos", "setor", "TEXT NOT NULL DEFAULT ''")
@@ -965,7 +967,7 @@ def api_produtos(ctx):
         )
     }
     res = reservados(ctx.con)
-    oleo = inteiro(cfg(ctx.con, "custo_oleo") or 0, "custo do óleo", 0)
+    litro = oleo_por_litro(ctx.con)
     prods = ctx.con.execute(sql).fetchall()
     mids = midias_por_produto(ctx.con, [p["id"] for p in prods])
     out = []
@@ -975,7 +977,7 @@ def api_produtos(ctx):
         d["reservado"] = res.get(p["id"], 0)
         d["midias"] = mids.get(p["id"], [])
         d["setor_pedido"] = setor_do_pedido(p)
-        d["custo_oleo"] = oleo if p["usa_oleo"] else 0
+        d["custo_oleo"] = custo_oleo_item(ctx.con, p, litro)
         if not ctx.admin:
             d = sem_valores(d)
             d.pop("vendidos_hoje", None)
@@ -983,21 +985,44 @@ def api_produtos(ctx):
     return out
 
 
-def custo_do_item(con, p):
-    """Custo de uma unidade vendida: custo do produto + o óleo gasto, se ele for frito."""
-    if not p["usa_oleo"]:
-        return p["custo"]
+def oleo_por_litro(con):
+    """Centavos por litro de óleo = preço pago / litros comprados."""
     try:
-        return p["custo"] + max(0, int(cfg(con, "custo_oleo") or 0))
+        litros = float(str(cfg(con, "oleo_litros")).replace(",", "."))
+        return int(cfg(con, "oleo_preco") or 0) / litros if litros > 0 else 0
     except ValueError:
-        return p["custo"]
+        return 0
+
+
+def custo_oleo_item(con, p, por_litro=None):
+    ml = p["oleo_ml"] or 0
+    if ml <= 0:
+        return 0
+    return round(ml / 1000 * (oleo_por_litro(con) if por_litro is None else por_litro))
+
+
+def custo_do_item(con, p):
+    """Custo de uma unidade vendida: custo do produto + o óleo gasto nela."""
+    return p["custo"] + custo_oleo_item(con, p)
+
+
+@rota("GET", "/api/oleo", "admin")
+def api_oleo_ler(ctx):
+    return {"preco": inteiro(cfg(ctx.con, "oleo_preco") or 0, "preço", 0), "litros": cfg(ctx.con, "oleo_litros"),
+            "por_litro": round(oleo_por_litro(ctx.con))}
 
 
 @rota("PUT", "/api/oleo", "admin")
 def api_oleo(ctx):
-    """Valor de óleo gasto em cada item frito (soma ao custo na venda, automaticamente)."""
-    v = inteiro(ctx.body.get("custo_oleo"), "custo do óleo", 0, 100000)
-    ctx.con.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES ('custo_oleo', ?)", (str(v),))
+    """Preço e litros da compra do óleo; o custo por item é calculado sozinho a partir disso."""
+    preco = inteiro(ctx.body.get("preco"), "preço do óleo", 0, 100000000)
+    try:
+        litros = float(str(ctx.body.get("litros")).replace(",", "."))
+    except ValueError:
+        litros = 0
+    exigir(0 < litros <= 10000, "Informe quantos litros vieram na compra.")
+    for k, v in (("oleo_preco", str(preco)), ("oleo_litros", f"{litros:g}")):
+        ctx.con.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES (?,?)", (k, v))
     ctx.con.commit()
     return {"ok": True}
 
@@ -1018,7 +1043,7 @@ def dados_produto(b, atual=None):
         "descricao": texto(b.get("descricao", atual.get("descricao", "")), "", obrigatorio=False, maximo=500),
         "no_cardapio": 1 if b.get("no_cardapio", atual.get("no_cardapio", 1)) else 0,
         "destaque": 1 if b.get("destaque", atual.get("destaque", 0)) else 0,
-        "usa_oleo": 1 if b.get("usa_oleo", atual.get("usa_oleo", 0)) else 0,
+        "oleo_ml": inteiro(b.get("oleo_ml", atual.get("oleo_ml", 0)) or 0, "óleo por item (ml)", 0, 5000),
         "setor": setor_produto(b.get("setor", atual.get("setor")), cat),
     }
 
