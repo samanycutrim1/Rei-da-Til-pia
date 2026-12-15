@@ -19,6 +19,10 @@ Os pedidos de **cozinha** e de **bar** saem separados, cada um com a sua comanda
 | Link do GitHub Pages | Celular, ligado ao caixa | No computador do caixa | Sim | Sim, com o acesso pela internet ligado |
 | Demonstração (`demo.html`) | Navegador | Só naquele navegador | **Não** | **Não** |
 
+## Cardápio no ar mesmo com o caixa desligado
+
+Com o computador do caixa desligado, o domínio mostra a **cópia do cardápio** (sem poder pedir) em vez do erro 1033. A cópia é enviada pelo sistema a um Worker gratuito da Cloudflare. Veja `cloudflare/COMO_FAZER.txt`. O sistema da equipe continua precisando do caixa ligado.
+
 ## Publicar no GitHub Pages (uma vez só)
 
 1. Crie um repositório em <https://github.com/new> (no plano gratuito, o Pages exige repositório **público**).
